@@ -34,8 +34,9 @@ function loadTraces() {
   return null;
 }
 
-// getSource() -> {source: "live"|"file", file}
-export function combinedView(app, { getSource }) {
+// getSource() -> {source: "live"|"file", file} (file "": after Close file, nothing to show); onFiles(paths): the
+// files the server read for a file's view (every file of its run), for Close file
+export function combinedView(app, { getSource, onFiles }) {
   let traces = loadTraces();                       // [[board, ch], ...]; null: not chosen yet
   let yunit = YUNITS.some(([k]) => k === store("comb.y")) ? store("comb.y") : "mv";
   let align = store("comb.align") === "timestamp" ? "timestamp" : "trigger";
@@ -319,6 +320,23 @@ export function combinedView(app, { getSource }) {
     showControls();
   }
 
+  // after Close file: no plot (it is taken down with its traces, made again for the next file or Live) and why
+  function showNoFile() {
+    view = null;
+    events = 0;
+    lines = [];
+    series = [];
+    data = [[]];
+    if (u) { u.destroy(); u = null; }
+    builtSig = "";
+    clear(srefSel);
+    empty.classList.remove("hidden");
+    setText(empty, t("No file is open"));
+    setText(info, t("No file is open: Open file… (Plot tab) shows one, Live the boards' newest events"));
+    showReadout(null);
+    showControls();
+  }
+
   function showInfo() {
     const v = view;
     if (!v) { setText(info, ""); return; }
@@ -346,7 +364,7 @@ export function combinedView(app, { getSource }) {
 
   function showControls() {
     const src = getSource();
-    evGroup.classList.toggle("hidden", src.source !== "file");
+    evGroup.classList.toggle("hidden", src.source !== "file" || !src.file);
     evInput.max = String(Math.max(0, events - 1));
     setText(evCount, t("of {n}", { n: fmtInt(events) }));
     resetBtn.disabled = !zoom;
@@ -365,7 +383,9 @@ export function combinedView(app, { getSource }) {
     if (busy) { again = again || force; return; }
     ensureTraces();
     showChips();
-    if (!traces.length) { show({ boards: [], traces: [], range_ns: [0, 1], source: getSource().source }); return; }
+    const now = getSource();
+    if (now.source === "file" && !now.file) { showNoFile(); return; }
+    if (!traces.length) { show({ boards: [], traces: [], range_ns: [0, 1], source: now.source }); return; }
     busy = true;
     try {
       const src = getSource();
@@ -373,8 +393,12 @@ export function combinedView(app, { getSource }) {
       const q = { traces: traces.map(([b, c]) => `${b}:${c}`).join(","), bins, y: yunit, align,
                   t0: zoom ? zoom[0] : undefined, t1: zoom ? zoom[1] : undefined };
       let v;
-      if (src.source === "file" && src.file) v = await get("/api/files/combined", { ...q, path: src.file, event: eventNo });
-      else {
+      if (src.source === "file" && src.file) {
+        v = await get("/api/files/combined", { ...q, path: src.file, event: eventNo });
+        if (onFiles && Array.isArray(v.files)) onFiles(v.files);
+        const after = getSource();
+        if (after.source !== src.source || after.file !== src.file) { again = true; return; }   // closed or changed meanwhile
+      } else {
         v = await get("/api/live/combined", { ...q, since: force ? undefined : seq });
         if (v.same) return;
         seq = v.seq;

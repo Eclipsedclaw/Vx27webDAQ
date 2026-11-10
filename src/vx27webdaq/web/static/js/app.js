@@ -44,6 +44,39 @@ export const app = {
   },
 };
 
+// ---- the page's own version ----
+// The page's code is the version its HTML came with. A server updated while the page was open (a build restarts it)
+// is met again by the old code, which lacks what is new: the page loads again (its edits sent first: app.reload).
+// Once for each version, so that a cache in between cannot make it load again and again: the top bar then shows both.
+const PAGE_VERSION = document.body.dataset.version || "";
+const RELOADED = "vx27.reloadedFor";            // sessionStorage: the server's version the page was loaded again for
+
+function reloadedFor(value) {                   // read it (no value), keep one (a version) or forget it (null)
+  try {
+    if (value === undefined) return sessionStorage.getItem(RELOADED);
+    if (value === null) sessionStorage.removeItem(RELOADED); else sessionStorage.setItem(RELOADED, value);
+    return value;
+  } catch (e) { return undefined; }             // storage off: no reload, which could not be counted
+}
+
+function outdated(version) {                    // true: the page is being loaded again
+  const tried = reloadedFor();
+  if (!version || !PAGE_VERSION || version === PAGE_VERSION) {
+    if (tried && tried === version) {
+      reloadedFor(null);
+      toast(t("The server was updated to v{v}: the page was loaded again with it", { v: version }), "ok");
+    }
+    return false;
+  }
+  if (tried === version || reloadedFor(version) !== version) {
+    toast(t("This page is v{p}, the server v{v}: load the page again (Ctrl+Shift+R)", { p: PAGE_VERSION, v: version }), "error");
+    return false;
+  }
+  toast(t("The server was updated to v{v}: loading the page again", { v: version }));
+  app.reload();
+  return true;
+}
+
 let clockOffset = 0;            // the server's clock minus this browser's (s)
 function stamp(obj) {           // a message's "now" (the server's clock when it was made) against this browser's clock
   if (obj && typeof obj.now === "number") clockOffset = obj.now - Date.now() / 1000;
@@ -143,6 +176,7 @@ function connect() {
     if (msg.type === "hello") {
       retry = 0;
       setConnected(true);
+      if (outdated(msg.state.version)) return;
       if (firstHello) { firstHello = false; start(); } else { renderTop(); route(true); }
       return;
     }
@@ -199,7 +233,8 @@ function notifyRoot(r) {
 // ---- the top bar ----
 function renderTop() {
   const top = document.getElementById("topbar");
-  const version = app.state.version;
+  const version = PAGE_VERSION || app.state.version, server = app.state.version;     // the code running here
+  const other = Boolean(server) && server !== version;
   const nav = h("nav.nav", { "aria-label": t("Pages") });
   for (const p of PAGES) {
     if (p.admin && !app.can("admin")) continue;
@@ -217,7 +252,8 @@ function renderTop() {
                      icon(dark ? "sun" : "moon"));
   clear(top,
         h("a.brand", { href: "#run" }, h("span.brand-mark", icon("logo")), h("span.brand-name", "Vx27webDAQ"),
-          h("span.brand-version", `v${version}`)),
+          h("span.brand-version", other ? { title: t("This page is v{p}, the server v{v}: load the page again (Ctrl+Shift+R)", { p: version, v: server }) } : {},
+            other ? `v${version} → v${server}` : `v${version}`)),
         nav,
         h("div.topbar-right",
           h("a.status-pill", { href: "#run", id: "status-pill" }, h("span.conn"), h("span.txt", "")),

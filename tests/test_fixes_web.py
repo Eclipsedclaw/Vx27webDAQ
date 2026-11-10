@@ -656,6 +656,21 @@ class DataFileTests(FixTestCase):
         res = await (await self.client.get("/api/files/info", params={"path": a})).json()
         self.assertEqual(res["events"], 1)
 
+    async def test_combined_view_lists_its_files(self):
+        """Close file in the Combined view: the combined view of a file says which files it read (every file of the
+        run: the other boards' and their parts, not another run's), so that the page can close them all."""
+        a = write_raw(self.data("run00008_b0.raw"), "run00008", "b0", [(1, 100)])
+        b = write_raw(self.data("run00008_b1.raw"), "run00008", "b1", [(1, 100)], model="V2730")
+        c = write_raw(self.data("run00008_b1_001.raw"), "run00008", "b1", [(2, 200)], file_index=1, model="V2730")
+        write_raw(self.data("run00009_b1.raw"), "run00009", "b1", [(1, 100)], model="V2730")
+        res = await (await self.client.get("/api/files/combined", params={"path": a, "event": 0,
+                                                                          "traces": "b0:0,b1:0"})).json()
+        real = os.path.realpath
+        self.assertEqual(sorted(map(real, res["files"])), sorted(map(real, [a, b, c])))
+        r = await self.client.post("/api/files/close", json={"paths": res["files"]}, headers=CHANGE)
+        self.assertEqual((await r.json())["closed"], 3)
+        self.assertEqual(list(self.station.files._open), [])
+
     async def test_combined_view_pairs_by_time(self):
         """C8: the other board's event is the one nearest in time within the sync window, not the one with the same
         24-bit trigger ID (which came round again, or belongs to a board that triggers by itself)."""

@@ -5,6 +5,12 @@ What changed in each version of Vx27webDAQ (ALAB DAQ until v0.0.18). Write the n
 
 ## Unreleased
 
+## v0.1.34 (2026-11-10)
+
+- Reload after an update: a page open during an update loads again by itself. Before, after `build.sh` restarted the server, an open page came back with its old code but showed the server's new version in the top bar, so what was new (e.g. Close file in v0.1.33) was missing with no sign why. Now the page compares its own version (of its HTML) with the server's at each connection; when they differ it sends the edits it still holds and loads again (once per version, so that a cache in between cannot make it load again and again: the top bar then shows both versions and says to press Ctrl+Shift+R). The top bar shows the version of the page's code.
+- Close file shows no plot: the plots let go of the file and show *No file is open* until Live or another file is chosen (also after a reload), instead of Live; nothing is asked of the server meanwhile. Before, Live came at once and, with no run going, showed the last run, so the waveforms seemed to stay.
+- Close file in view Combined: the server closes every file of the run that the view read (every board's, every part), not only the file opened; `/api/files/combined` gives `files`. Close file sends at most 64 paths a request.
+
 ## v0.1.33 (2026-11-10)
 
 - Close file: the Run page's plots have a Close file button beside Open file… (shown while a file is open). It lets go of the file: every plot drops its waveform, means and histogram, the page shows Live again and forgets the file (no reopening at the next visit), and the server closes the files opened there (this one and the run's other boards' files chosen in Board), so their indexes and ROOT caches no longer use memory. A file another page is showing just opens again at its next request. New route `POST /api/files/close`.

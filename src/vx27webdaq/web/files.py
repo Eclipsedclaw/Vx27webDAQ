@@ -803,7 +803,8 @@ class DataFiles:
         """The combined view of a run's files: event k of the file given, and for every other board of the run the
         event nearest in time (the boards share one clock in a chain), when it is within the run's sync window
         (1000 ns when the file does not say): like the event builder. A board without one is "not matched"; so is
-        every other board of a run whose boards had clocks of their own."""
+        every other board of a run whose boards had clocks of their own. "files": the files read for it (every file
+        of the run, now in the cache), for the page's Close file."""
         with self.use(path) as f:
             ev = f.event(k) if f.n else None
             own = f.board_header.get("name") or "?"
@@ -832,6 +833,7 @@ class DataFiles:
                 out = combined_view(entries, traces, t_lo, t_hi, bins, yunit, align)
                 out.update(source="file", path=f.path, event=k, events=f.n, board=own, missing=missing,
                            run=f.settings()["run"], matched=not missing, window_ns=window_ns, same_clock=same_clock,
+                           files=[f.path] + [g.path for g in held],
                            available=[{"name": n, "channels": len(fs[0].lines()["lines"]), "enabled": fs[0].enabled(),
                                        "model": fs[0].board_header.get("model")} for n, fs in by_board.items()])
                 return out

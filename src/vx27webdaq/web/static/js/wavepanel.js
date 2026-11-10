@@ -33,6 +33,11 @@ function loadJSON(key, fallback) {
   try { return { ...fallback, ...(JSON.parse(store(key) || "null") || {}) }; } catch (e) { return { ...fallback }; }
 }
 
+// the files the plots opened since the last Close file (the file, the run's other boards' files chosen in Board, the
+// files the Combined view read): Close file asks the server to close them all. Kept while the browser page is open,
+// also when the Run page is left and opened again
+const openedFiles = new Set();
+
 // onBoard(name): called whenever the board shown changes (the Run page marks its row)
 export function wavePanel(app, { onBoard } = {}) {
   const panel = h("section.wave-panel", { "aria-label": t("Waveforms") });     // the plots (the main part of the page)
@@ -40,9 +45,9 @@ export function wavePanel(app, { onBoard } = {}) {
   const sub = h("div.wave-sub");
 
   // ---- what to show ----
-  let source = store("wave.source") === "file" && store("wave.file") ? "file" : "live";
+  // "file" and no file: after Close file, no plot until Live or another file is chosen
+  let source = store("wave.source") === "file" ? "file" : "live";
   let file = store("wave.file") || "", fileInfo = null, eventNo = 0, paused = false, zoom = null, enlarged = null;
-  const openedFiles = new Set();              // the files opened here since the last Close file (the server's too)
   let boardInfo = { sample_ns: SAMPLE_NS, adc_max: ADC_MAX, pre_trigger: null, record_length: 0, model: "" };
   let range = loadJSON("wave.range", { mode: "auto", lo: 8000, hi: 9000, half: 200 });
   let lines = loadJSON("wave.lines", { trigger: false, threshold: false });
@@ -69,7 +74,7 @@ export function wavePanel(app, { onBoard } = {}) {
   const fileName = h("span.chip", { title: "" });
   const openBtn = h("button.btn.btn-sm", { type: "button", onclick: pickFile }, icon("folder"), t("Open file…"));
   const closeFileBtn = h("button.btn.btn-sm", { type: "button", onclick: () => closeFile(),
-                                               title: t("Close the file: the plots let go of it and show Live again, and the server closes the files opened here (this one and the run's other boards' files chosen in Board)") },
+                                               title: t("Close the file: the plots let go of it and show nothing until you choose Live or open a file, and the server closes the files opened here (this one, the run's other boards' files and those the Combined view read)") },
                          icon("close"), t("Close file"));
   const boardSel = h("select.input", { "aria-label": t("Board"), onchange: () => boardChanged() });
   const pickText = h("span.num");
@@ -147,7 +152,7 @@ export function wavePanel(app, { onBoard } = {}) {
   const howRow = h("div.ctl-stack",
       h("div.group", h("span.label", t("Plot")), plotSeg), avgGroup, unitGroup, rangeGroup, linesGroup, mouseGroup,
       h("div.row.wrap.ctl-buttons", app.can("control") ? tuneBtn : null, restartBtn, resetBtn));
-  const combo = combinedView(app, { getSource: () => ({ source, file }) });
+  const combo = combinedView(app, { getSource: () => ({ source, file }), onFiles: (paths) => paths.forEach((p) => openedFiles.add(p)) });
   controls.append(
     h("div.ctl-stack",
       h("div.group", h("span.label", t("View")), viewSeg),
@@ -187,7 +192,8 @@ export function wavePanel(app, { onBoard } = {}) {
   panel.appendChild(body);
   panel.appendChild(combo.el);
   const cards = [];
-  const noneBox = h("div.notice.info.hidden", icon("info"), h("span.grow", t("No plot is open: choose the channels to show with Channels (Plot tab)")));
+  const noneText = h("span.grow");
+  const noneBox = h("div.notice.info.hidden", icon("info"), noneText);
   wrap.insertBefore(noneBox, grid);
   for (let k = 0; k < MAX_CARDS; k++) {
     const x = {};                  // this card: its place in `cards` changes when a plot before it is closed
@@ -349,6 +355,7 @@ export function wavePanel(app, { onBoard } = {}) {
 
   function showCards() {
     const chans = channelsShown();
+    const noFile = source === "file" && !file;          // after Close file: no plot
     // a channel shown before keeps its card (its means and histogram) when others are closed or added
     const mine = new Map(cards.filter((x) => x.ch !== null && chans.includes(x.ch)).map((x) => [x.ch, x]));
     const free = cards.filter((x) => mine.get(x.ch) !== x);
@@ -361,11 +368,13 @@ export function wavePanel(app, { onBoard } = {}) {
       if (x.ch !== (k < chans.length ? chans[k] : null)) x.rangeRow.classList.add("hidden");
       x.ch = k < chans.length ? chans[k] : null;
       if (x.ch === null && (x.accKey !== null || x.xy)) release(x);
-      const shown = x.ch !== null && (enlarged === null || enlarged === k);
+      const shown = !noFile && x.ch !== null && (enlarged === null || enlarged === k);
       x.card.classList.toggle("hidden", !shown);
-      x.row.classList.toggle("hidden", x.ch === null);
+      x.row.classList.toggle("hidden", x.ch === null || noFile);
     });
-    noneBox.classList.toggle("hidden", chans.length > 0 || Boolean(liveError));
+    setText(noneText, noFile ? t("No file is open: Open file… (Plot tab) shows one, Live the boards' newest events")
+                             : t("No plot is open: choose the channels to show with Channels (Plot tab)"));
+    noneBox.classList.toggle("hidden", !noFile && (chans.length > 0 || Boolean(liveError)));
     applyRanges();
     layout();
   }
@@ -538,8 +547,8 @@ export function wavePanel(app, { onBoard } = {}) {
 
   function showControls() {
     sourceSeg.set(source);
-    const isFile = source === "file";
-    evGroup.classList.toggle("hidden", !isFile || viewMode === "combined");
+    const isFile = source === "file", noFile = isFile && !file;
+    evGroup.classList.toggle("hidden", !isFile || noFile || viewMode === "combined");
     pauseBtn.classList.toggle("hidden", isFile);
     fileName.classList.toggle("hidden", !isFile || !file);
     closeFileBtn.classList.toggle("hidden", !isFile || !file);
@@ -557,7 +566,10 @@ export function wavePanel(app, { onBoard } = {}) {
     evInput.max = String(Math.max(0, n - 1));
     setText(evCount, isFile ? t("of {n}", { n: fmtInt(n) }) : "");
     let text;
-    if (isFile && fileInfo) {
+    if (noFile) {
+      text = t("No file is open: Open file… (Plot tab) shows one, Live the boards' newest events");
+      sub.title = "";
+    } else if (isFile && fileInfo) {
       const s = fileInfo.settings || {};
       text = t("File {path}: {n} events of board {b} ({m}) · run {run}", { path: basename(file), n: fmtInt(fileInfo.events), b: s.board || "?", m: s.model || "?", run: s.run || "?" });
       if (fileInfo.truncated) text += " · " + t("the file ends inside an event (cut): its last complete event is the last one shown");
@@ -572,13 +584,15 @@ export function wavePanel(app, { onBoard } = {}) {
       text += " · " + t("trigger ID {id} · timestamp {ts} ({time})", { id: fmtInt(eventFacts.trigger_id), ts: fmtInt(eventFacts.timestamp),
                                                                        time: fmtStamp(eventFacts.timestamp) });
     }
-    text += " · " + t("{ns} ns per sample", { ns: fmtNum(boardInfo.sample_ns, boardInfo.sample_ns % 1 ? 1 : 0) });
-    text += " · " + (t0 !== null ? t("time 0 = the trigger, sample {n}", { n: fmtInt(t0) })
-                                 : t("time counted from the first sample (the trigger's place is not known)"));
-    if (mouse === "measure" && !span && plotMode === "wave") text += " · " + t("drag across a plot to measure a range");
-    if (plotMode === "fft") text += " · " + t("FFT: the mean power of the newest {n} events, each with its mean taken off and a Hann window; 0 dBFS = a sine over the whole ADC range", { n: avgN });
-    if (plotMode === "hist") text += " · " + t("Histogram: the sample values of the {n} events taken so far", { n: eventsTaken() });
-    if (plotMode === "wave" && avgN > 1) text += " · " + t("the mean of the newest {n} events", { n: avgN });
+    if (!noFile) {
+      text += " · " + t("{ns} ns per sample", { ns: fmtNum(boardInfo.sample_ns, boardInfo.sample_ns % 1 ? 1 : 0) });
+      text += " · " + (t0 !== null ? t("time 0 = the trigger, sample {n}", { n: fmtInt(t0) })
+                                   : t("time counted from the first sample (the trigger's place is not known)"));
+      if (mouse === "measure" && !span && plotMode === "wave") text += " · " + t("drag across a plot to measure a range");
+      if (plotMode === "fft") text += " · " + t("FFT: the mean power of the newest {n} events, each with its mean taken off and a Hann window; 0 dBFS = a sine over the whole ADC range", { n: avgN });
+      if (plotMode === "hist") text += " · " + t("Histogram: the sample values of the {n} events taken so far", { n: eventsTaken() });
+      if (plotMode === "wave" && avgN > 1) text += " · " + t("the mean of the newest {n} events", { n: avgN });
+    }
     const wave = plotMode === "wave";
     for (const g of [rangeGroup, linesGroup, mouseGroup, unitGroup]) g.classList.toggle("hidden", !wave);
     avgGroup.classList.toggle("hidden", plotMode === "hist");
@@ -597,19 +611,27 @@ export function wavePanel(app, { onBoard } = {}) {
     if (v === "file") await openFile(file); else { fileInfo = null; fillBoards(); showCards(); showControls(); retake(); combo.sourceChanged(); }
   }
 
-  // Close file: the plots let go of the file (every card's waveform, means and histogram) and show Live again; the
-  // server closes the files opened here, unless a request is using one right now (then when it is done)
+  // Close file: the plots let go of the file (every card's waveform, means and histogram, the Combined view's traces)
+  // and show nothing until Live or another file is chosen, so nothing is asked for meanwhile; the server closes the
+  // files opened here, unless a request is using one right now (then when it is done), at most 64 paths a request
   function closeFile() {
     const paths = [...openedFiles];
     openedFiles.clear();
+    opening += 1;                                     // a file still being read is not shown after all
     file = "";
     fileInfo = null;
     eventNo = 0;
     evInput.value = "0";
+    eventFacts = null;
     store("wave.file", null);
+    store("wave.source", "file");
     cards.forEach((x) => release(x));
-    setSource("live");
-    if (paths.length) post("/api/files/close", { paths }).catch(() => {});      // only memory: nothing to tell
+    resetZoom();
+    fillBoards();
+    showCards();
+    showControls();
+    combo.sourceChanged();
+    for (let i = 0; i < paths.length; i += 64) post("/api/files/close", { paths: paths.slice(i, i + 64) }).catch(() => {});   // only memory
   }
 
   async function pickFile() {
@@ -736,6 +758,7 @@ export function wavePanel(app, { onBoard } = {}) {
   let seq = null, busy = false, again = false, gone = false;
   async function load(force) {
     if (gone || viewMode === "combined") return;
+    if (source === "file" && !file) { clearPlots(); return; }      // after Close file: nothing to show
     if (busy) { again = again || force; return; }
     const chans = channelsShown();
     if (!boardSel.value || !chans.length) { clearPlots(); return; }
@@ -1005,7 +1028,7 @@ export function wavePanel(app, { onBoard } = {}) {
   const timer = setInterval(() => { if (source === "live" && !paused) { if (viewMode === "combined") combo.load(false); else load(false); } },
                             Math.max(200, app.state.settings.values.refresh_ms || 500));
   refreshLiveBoards();             // then the live view's boards, and the first live load
-  requestAnimationFrame(() => { layout(); if (source === "file") openFile(file); else if (liveBoards) load(true); });
+  requestAnimationFrame(() => { layout(); if (source === "file") { if (file) openFile(file); } else if (liveBoards) load(true); });
 
   return {
     el: panel,

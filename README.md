@@ -78,6 +78,7 @@ The file formats: [src/vx27webdaq/core/README.md](src/vx27webdaq/core/README.md)
 | "… sent no data in this run: it did not start" | That board's CLK-IN cable, and the order of the boards (the first is the master) |
 | "… stopped by itself during the run" | That board ended its acquisition on its own, so the run was stopped: its CLK-IN cable from the board before it, its error flags (Tools → Board housekeeping), its network link |
 | *not used: …* under the CAEN library folder (Settings) | Other accounts could change that folder: an admin gives one that only root or the service account can change (the build's own `caen/lib` is) |
+| A button or change is not there after an update | The page loads again by itself when the server is back after `build.sh` (the top bar shows the version the page runs). When it shows two versions (*v0.1.33 → v0.1.34*), press Ctrl+Shift+R |
 | A red ROOT line | The `.raw` file is fine: see `rootconv.log` in the run folder and convert it again in Tools |
 
 More: [how a run works, the trigger setups and the real boards](src/vx27webdaq/daq/README.md) · [tests](tests/README.md) · [what changed](CHANGELOG.md) · [how it works, explained for kids](docs/HOW_IT_WORKS_FOR_KIDS.md)
