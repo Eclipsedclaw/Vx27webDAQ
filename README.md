@@ -16,7 +16,7 @@ git pull && sudo ./build.sh                         # every update (a run that i
 
 On Ubuntu 22.04 put `PYTHON=/usr/bin/python3.11` before `./setup.sh` and `./build.sh`. Accounts: `sudo -u ACCOUNT vx27webdaq user add NAME --role operator`. Everything else (requirements, the service, upgrading from ALAB DAQ, versions and git): [INSTALL.md](INSTALL.md).
 
-**State (v0.1.29, 2026-11-10):** complete and tested with simulated boards, also by a full system test (every trigger setup, odd requests to every route of the server, whole runs with restarts and board failures, a robot clicking every control); **not yet tried on real boards** (none was reachable from the computer where it was built). See [What is verified](tests/README.md#what-is-verified-and-what-is-not).
+**State (v0.1.36, 2026-12-17):** complete and tested with simulated boards, also by a full system test (every trigger setup, odd requests to every route of the server, whole runs with restarts and board failures, a robot clicking every control) and a 40-minute soak test (memory flat in the page, the server and the DAQ program); each board on Ethernet or USB; **not yet tried on real boards** (none was reachable from the computer where it was built). See [What is verified](tests/README.md#what-is-verified-and-what-is-not); for the first session with the boards: [daq/README.md](src/vx27webdaq/daq/README.md#the-labs-boards).
 
 ## Open the page
 
@@ -72,7 +72,8 @@ The file formats: [src/vx27webdaq/core/README.md](src/vx27webdaq/core/README.md)
 | What you see | What to do |
 |---|---|
 | The page does not open | Is the `ssh -L` still open? Does the server run: `sudo systemctl status vx27webdaq`? |
-| A board stays red after **Check boards** | Tools → Boards shows why: the address, the network (`ping` it; the boards are on 192.168.0.x), its power; *CAEN FELib cannot be loaded*: run `./caen_libs.sh` and build again |
+| A board stays red after **Check boards** | Tools → Boards shows why: the address, the network (Ethernet: `ping` it, the boards are on 192.168.0.x), its power; *CAEN FELib cannot be loaded*: run `./caen_libs.sh` and build again |
+| A board on USB: *Network is unreachable* | The board's USB network is not up on the DAQ computer: `ip -6 addr` must show an address `fda7:cae0:…` ([INSTALL.md, Boards on USB](INSTALL.md#boards-on-usb)); the PID is the number on the board's label |
 | "it has 32 channels; the configuration has 16" | **Use what the boards said** on the Configuration page |
 | "the board refused /par/…" | The firmware does not know that parameter or value: see the board's own list in Tools → Boards |
 | "… sent no data in this run: it did not start" | That board's CLK-IN cable, and the order of the boards (the first is the master) |

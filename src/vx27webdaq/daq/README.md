@@ -49,7 +49,15 @@ The **sync check** (Progress tab) compares the boards' timestamps per trigger ID
 
 **The boards' network:** the boards are at 192.168.0.x, the lab's computers at 192.168.1.x. On one switch the DAQ computer reaches the boards only with an address in 192.168.0.0/24 too, e.g. `sudo ip addr add 192.168.0.10/24 dev ETH` (lasting: in netplan), then `ping 192.168.0.72`.
 
-**The first run with real boards:** check each board's address (`dig2://IP` or `dig2://usb:PID`) and model, cable the chain, press **Check boards** (every row green with the right model and serial), start a short run with the *periodic* trigger, and read *What this board gets* and the DAQ output if a board refuses something.
+**Boards on USB:** any board can be on its USB-C cable instead (`dig2://caen.internal/usb/PID`, the PID from the board's label; the Configuration page's *connection*), also mixed with boards on Ethernet; the DAQ computer needs the board's USB network up: [INSTALL.md, Boards on USB](../../../INSTALL.md#boards-on-usb).
+
+**The first session with real boards** (e.g. a colleague at the crate, you on the page through ssh):
+1. The DAQ computer: `./run_tests.sh --build /opt/Vx27webDAQ` passes, and `BUILD_INFO` lists the CAEN libraries.
+2. Each board answers from the DAQ computer: on Ethernet `ping -c 3 192.168.0.72` (the computer needs an address in 192.168.0.x, above); on USB `ping -6 -c 3 fda7:cae0:…::1`, the address the Configuration page shows under the PID.
+3. Configuration page: each board's connection (Ethernet and its IP address, or USB and its PID), in chain order, the master first. Run page → **Check boards**: every row green with the right model and serial (**Use what the boards said** when the channels differ). A red row says what to look at (cable, network, PID); Tools → Boards shows the whole answer.
+4. Cables: CLK-OUT → CLK-IN and TRG-OUT → TRG-IN from the master along the chain (Setup tab).
+5. A 30 s run with the *periodic* trigger (software trigger, each board): the DAQ output gives each board's events and *0 triggers lost*; then the real trigger setup, and the sync check on the Progress tab.
+6. A board that refuses a parameter stops the configuration with its name: compare *What this board gets* with the board's own list (Tools → Boards) and the list below; **Expert parameters** set anything directly.
 
 **To be checked on the real boards** (the simulator cannot tell):
 - the parameter names that are not in CAEN's demos but come from the WaveDump2 manual: `IOlevel`, `DecimationFactor`, `GPIOMode`, `VetoSource` (Vx27webDAQ tries `BoardVetoSource` if refused), and the trigger and output values (`TrgIn`, `ITLA`, `SwTrg`, `TestPulse`). A board that refuses a parameter stops the configuration with its name, and the Boards tool shows the board's own parameter list; **Expert parameters** set anything directly;

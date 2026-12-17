@@ -228,6 +228,55 @@ class ConfigTests(unittest.TestCase):
         facts = {"b0": {"model": "V2745"}}
         self.assertIn("boards[0].model", {p.where for p in C.check_config(C.default_config(), check_paths=False, facts=facts)})
 
+    def test_board_addresses(self):
+        """USB and Ethernet, as CAEN Dig2 reads an address (caen-dig2 v1.9 src/client.cpp): the three forms of a USB
+        address are one board, whose address on the USB link is fda7:cae0:PID::1; a board is in a run once."""
+        for uri, link in (("dig2://192.168.0.72", ("ethernet", "192.168.0.72")),
+                          ("dig2://caendgtz-eth-16218.caen.local/", ("ethernet", "caendgtz-eth-16218.caen.local")),
+                          ("dig2://192.168.0.72?cmdtimeout=10", ("ethernet", "192.168.0.72")),
+                          ("dig2://[fd00::5]", ("ethernet", "[fd00::5]")),
+                          ("dig2://caen.internal/usb/16218", ("usb", "16218")),
+                          ("dig2://caen.internal/usb?pid=16218", ("usb", "16218")),
+                          ("dig2://usb:16218", ("usb", "16218")), ("DIG2://CAEN.INTERNAL/USB/016218/", ("usb", "16218"))):
+            self.assertEqual(C.board_link(uri), link, uri)
+        for bad in ("192.168.0.72", "dig2://", "dig2://999.1.1.1", "dig2://192.168.0", "dig2://caen.internal/usb/",
+                    "dig2://caen.internal/usb/x1", "dig2://caen.internal/usb/4294967296", "dig2://caen.internal/openarm",
+                    "dig2://a b", "dig2://host/path", "dig2://[zz]", "nonsense", ""):
+            self.assertEqual(C.board_link(bad)[0], "", bad)
+        self.assertEqual(C.usb_ipv6(16218), "fda7:cae0:0:3f5a::1")          # CAEN's pid_to_ipv6
+        self.assertEqual(C.usb_ipv6(4294967295), "fda7:cae0:ffff:ffff::1")
+        self.assertEqual(C.link_view("dig2://usb:51902"), {"link": "usb", "value": "51902", "usb_ip": "fda7:cae0:0:cabe::1"})
+        self.assertEqual(C.board_key("dig2://usb:16218"), C.board_key("dig2://caen.internal/usb/16218"))
+        cfg = C.lab_setup()                         # USB and Ethernet boards in one run
+        cfg.boards[1].uri = "dig2://caen.internal/usb/16218"
+        self.assertEqual([p for p in C.check_config(cfg, check_paths=False) if p.level == "error"], [])
+        cfg.boards[2].uri = "dig2://usb:16218"      # the same board twice
+        errors = [p for p in C.check_config(cfg, check_paths=False) if p.level == "error"]
+        self.assertEqual([p.where for p in errors], ["boards[2].uri"])
+        self.assertIn("vx2740a", errors[0].message)
+        cfg.boards[2].uri = "dig2://usb:x"
+        message = next(p.message for p in C.check_config(cfg, check_paths=False) if p.where == "boards[2].uri")
+        self.assertIn("x: a PID is a whole number from 1 to 4294967295", message)
+        self.assertIn("the PID is the number on the board's label", message)
+        # one board at two addresses (its USB and its Ethernet): Check boards gave both the same serial
+        cfg = C.lab_setup()
+        facts = {"vx2740a": {"model": "VX2740", "channels": 64, "serial": "21000"},
+                 "vx2740b": {"model": "VX2740", "channels": 64, "serial": "21000"}}
+        errors = [p for p in C.check_config(cfg, check_paths=False, facts=facts) if p.level == "error"]
+        self.assertEqual([p.where for p in errors], ["boards[2].uri"])
+        self.assertIn("serial 21000", errors[0].message)
+
+    def test_connect_hints(self):
+        """What a failed connection tells the person at the boards (CAEN Dig2's words: no USB network, nothing
+        answering in 4 s, a computer that is no board)."""
+        from vx27webdaq.daq.boards import connect_hint
+        usb = connect_hint("dig2://caen.internal/usb/16218", "device not found: Network is unreachable")
+        self.assertIn("ping -6 -c 3 fda7:cae0:0:3f5a::1", usb)
+        self.assertIn("Boards on USB", usb)
+        self.assertIn("ping -c 3 192.168.0.72", connect_hint("dig2://192.168.0.72", "device not found: Operation canceled"))
+        self.assertIn("takes no connection", connect_hint("dig2://192.168.0.72", "device not found: Connection refused"))
+        self.assertEqual(connect_hint("nonsense", "x"), "")
+
     def test_lab_setup(self):
         """The VX2730 (16 inputs) self-triggers as the master; the VX2740s take its trigger on TRG-IN and pass it on."""
         cfg = C.lab_setup()
@@ -435,6 +484,19 @@ class DaqRunTests(unittest.TestCase):
             self.assertEqual(a.start_record()["acq_width"], 64)
             self.assertIsNotNone(a.stop_record())
         self.assertTrue(os.path.isfile(os.path.join(d, "live", "b0.evt")))
+
+    def test_usb_and_ethernet_boards(self):
+        """One board on USB, the others on Ethernet: one run, each board's address in its file and status."""
+        cfg = small(C.lab_setup())
+        cfg.boards[1].uri = "dig2://caen.internal/usb/16218"
+        code, out, status, d = run_daq("usb_ethernet", cfg)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([b["uri"] for b in status["boards"]],
+                         ["dig2://192.168.0.72", "dig2://caen.internal/usb/16218", "dig2://192.168.0.85"])
+        self.assertIn("vx2740a (dig2://caen.internal/usb/16218, middle)", out)
+        with R.RawFile(next(p for n, p in self.files(d).items() if "vx2740a" in n)) as f:
+            self.assertEqual(f.header["board"]["uri"], "dig2://caen.internal/usb/16218")
+            self.assertGreater(len(f), 5)
 
     def test_external_and_logic_or_triggers(self):
         """A common trigger: every board records every trigger, with the same trigger ID and timestamp."""

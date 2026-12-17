@@ -33,6 +33,7 @@ sign is the pulse direction (signed_threshold, set_signed_threshold).
 from __future__ import annotations
 
 import copy
+import ipaddress
 import json
 import math
 import os
@@ -51,7 +52,17 @@ IO_LEVELS = ("NIM", "TTL")
 PERIODIC_SOURCES = ("software", "test_pulse")
 SOFTWARE_TARGETS = ("each", "chain")
 URI_SCHEMES = ("dig2://",)
-COMBINES = ("A", "B", "A_AND_B", "A_OR_B")     # the board trigger from the two channel logics ITLA and ITLB
+# A board on USB is reached at dig2://caen.internal/usb/PID: the USB cable carries a network (the board's RNDIS and,
+# on Linux, its CDC interface), and CAEN Dig2 turns the PID into the board's IPv6 address there (usb_ipv6). CAEN Dig2
+# also takes dig2://caen.internal/usb?pid=PID and the older dig2://usb:PID. On Ethernet: dig2://IP-ADDRESS or a name.
+USB_URI = "dig2://caen.internal/usb/"
+LINKS = ("ethernet", "usb")
+LINK_HELP = ("the address is dig2://IP-ADDRESS (Ethernet) or dig2://caen.internal/usb/PID (USB; the PID is the "
+             "number on the board's label)")
+HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+                     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$")
+PID_MAX = (1 << 32) - 1         # CAEN Dig2 reads a PID as a 32-bit number
+COMBINES =("A", "B", "A_AND_B", "A_OR_B")     # the board trigger from the two channel logics ITLA and ITLB
 COMBINE_SOURCE = {"A": "ITLA", "B": "ITLB", "A_AND_B": "ITLA_AND_ITLB", "A_OR_B": "ITLA_OR_ITLB"}
 WHY_OWN = {"ITLA": "own channels (ITLA)", "ITLB": "own channels (ITLB)", "ITLA_AND_ITLB": "own channels (ITLA AND ITLB)",
            "ITLA_OR_ITLB": "own channels (ITLA OR ITLB)"}
@@ -103,6 +114,88 @@ def set_signed_threshold(ch: Channel, value: int) -> None:
     ch.threshold = abs(int(value))
     if value:
         ch.positive = value > 0
+
+
+def _pid(text: str) -> int | None:
+    """A PID as CAEN Dig2 takes it (a whole number of at most 32 bits, more than 0), else None."""
+    if not text.isdigit() or len(text) > 10:
+        return None
+    pid = int(text)
+    return pid if 0 < pid <= PID_MAX else None
+
+
+def board_link(uri: str) -> tuple[str, str]:
+    """How the board at this address is reached, read as CAEN Dig2 reads it: ("usb", PID) for
+    dig2://caen.internal/usb/PID (also dig2://caen.internal/usb?pid=PID and the older dig2://usb:PID),
+    ("ethernet", host) for dig2://HOST (an IPv4 address, a name, or [an IPv6 address]), and ("", why not) for
+    anything else. CAEN's connection options may follow, e.g. dig2://192.168.0.72?cmdtimeout=10."""
+    text = str(uri or "")
+    if not text.lower().startswith("dig2://"):
+        return "", "an address starts with dig2://"
+    if any(c.isspace() for c in text):
+        return "", "an address has no spaces"
+    base, _, query = text[len("dig2://"):].partition("?")
+    low = base.lower().rstrip("/")
+    if low.startswith(("caen.internal", "usb:")):
+        if low.startswith("caen.internal/usb/"):
+            pid_text = base[len("caen.internal/usb/"):].rstrip("/")
+        elif low == "caen.internal/usb":
+            pid_text = next((p[4:] for p in query.split("&") if p.lower().startswith("pid=")), "")
+        elif low.startswith("usb:"):
+            pid_text = base[len("usb:"):].rstrip("/")
+        else:
+            return "", "dig2://caen.internal/ is for boards on USB: dig2://caen.internal/usb/PID"
+        pid = _pid(pid_text)
+        if pid is None:
+            return "", f"{pid_text or 'no PID'}: a PID is a whole number from 1 to {PID_MAX}"
+        return "usb", str(pid)
+    host = base[:-1] if base.endswith("/") else base
+    if not host:
+        return "", "no address after dig2://"
+    if "/" in host or "#" in host:
+        return "", "an Ethernet address is dig2://IP-ADDRESS or dig2://NAME, with nothing after it"
+    if host.startswith("[") and host.endswith("]"):
+        try:
+            ipaddress.IPv6Address(host[1:-1])
+        except ValueError:
+            return "", f"{host} is not an IPv6 address"
+        return "ethernet", host
+    if all(part.isdigit() for part in host.split(".")):
+        try:
+            ipaddress.IPv4Address(host)
+        except ValueError:
+            return "", f"{host} is not an IP address (four numbers from 0 to 255 with dots between them)"
+        return "ethernet", host
+    if not HOST_RE.match(host):
+        return "", f"{host} is neither an IP address nor the name of a computer"
+    return "ethernet", host
+
+
+def usb_ipv6(pid) -> str:
+    """The IPv6 address CAEN Dig2 connects to for the board with this PID on USB: fda7:cae0:PID::1, the PID in the
+    middle 32 bits (caen-dig2 v1.9 src/client.cpp, pid_to_ipv6). `ping -6` it to test the USB link."""
+    return str(ipaddress.IPv6Address(bytes([0xFD, 0xA7, 0xCA, 0xE0]) + int(pid).to_bytes(4, "big") + bytes(7) + b"\x01"))
+
+
+def board_key(uri: str) -> str:
+    """One text per board: CAEN's three forms of a USB address are one board, and so are the forms of a name in
+    upper and lower case, or with connection options."""
+    kind, value = board_link(uri)
+    if kind == "usb":
+        return f"usb:{value}"
+    if kind == "ethernet":
+        return f"ethernet:{value.lower().rstrip('.')}"
+    return uri
+
+
+def link_view(uri: str) -> dict:
+    """For the page: how the board is reached ("ethernet", "usb" or "" when the address is not one of them), the IP
+    address or name, or the PID, and for USB the board's address on the USB link."""
+    kind, value = board_link(uri)
+    out = {"link": kind, "value": value if kind else ""}
+    if kind == "usb":
+        out["usb_ip"] = usb_ipv6(value)
+    return out
 
 
 @dataclass
@@ -736,7 +829,7 @@ def check_config(cfg: DaqConfig, check_paths: bool = True, facts: dict | None = 
         warn("run.sync", "independent boards run on their own clocks: their timestamps do not line up")
     if len(active) == 1 and r.sync == "chain":
         warn("run.sync", "one board: no chain is needed (it runs on its own)")
-    names, lower, branches, uris = set(), {}, {}, set()
+    names, lower, branches, uris, serials = set(), {}, {}, {}, {}
     windows = []
     place = {id(b): k for k, (_, b) in enumerate(active)}
     on = [i for i, b in enumerate(cfg.boards) if b.enabled]
@@ -772,16 +865,24 @@ def check_config(cfg: DaqConfig, check_paths: bool = True, facts: dict | None = 
         branches.setdefault(branch_name(name), name)
         if not b.enabled:       # a board switched off takes no part in the run: nothing else of it may stop one
             continue
-        if not b.uri.startswith(URI_SCHEMES) or len(b.uri) <= len("dig2://"):
-            err(f"boards[{i}].uri", "the address is dig2://IP-ADDRESS or dig2://usb:PID")
-        elif b.uri in uris:
-            err(f"boards[{i}].uri", f"{b.uri} is used twice")
-        uris.add(b.uri)
+        kind, why = board_link(b.uri)
+        if not kind:
+            err(f"boards[{i}].uri", f"{why}: {LINK_HELP}")
+        elif board_key(b.uri) in uris:
+            err(f"boards[{i}].uri", f"{b.uri} is the address of {uris[board_key(b.uri)]} too: each board once")
+        else:
+            uris[board_key(b.uri)] = b.name
         m = models.model(b.model)
         if m is None:
             err(f"boards[{i}].model", f"{b.model} is not a known model ({', '.join(models.CHOICES)})")
             continue
         fact = (facts or {}).get(b.name)
+        serial = str((fact or {}).get("serial") or "")
+        if serial and serial in serials:            # one board at two addresses (e.g. its USB and its Ethernet)
+            err(f"boards[{i}].uri", f"{b.name} and {serials[serial]} are one board (serial {serial}): it is in the "
+                                    "configuration twice, e.g. once on USB and once on Ethernet; keep one of them")
+        elif serial:
+            serials[serial] = b.name
         if fact and fact.get("model") and models.family(fact["model"]) != m.family:
             err(f"boards[{i}].model", f"the board at {b.uri} said it is a {fact['model']}, not a {b.model}")
         if fact and fact.get("channels") and fact["channels"] != len(b.channels):

@@ -381,13 +381,14 @@ class Station:
                              "channels": len(b.channels), "adc_max": m.adc_max if m else None,
                              "decimation": bool(m and m.decimation), "gain": bool(m and m.gain),
                              "place": order.get(b.name), "usual_channels": m.channels if m else None,
-                             "self_trigger": C.triggers_on_channels(cfg, order.get(b.name) if b.enabled else None)})
+                             "self_trigger": C.triggers_on_channels(cfg, order.get(b.name) if b.enabled else None),
+                             **C.link_view(b.uri)})
             except Exception:               # noqa: BLE001
                 info.append({"name": b.name, "sample_ns": None, "window_ns": None, "pre_ns": None, "event_bytes": None,
                              "channels": len(b.channels), "adc_max": m.adc_max if m else None,
                              "decimation": bool(m and m.decimation), "gain": bool(m and m.gain),
                              "place": order.get(b.name), "usual_channels": m.channels if m else None,
-                             "self_trigger": False})
+                             "self_trigger": False, **C.link_view(b.uri)})
         out = {"version": self.cfg_version, "path": self.cfg_path, "dirty": self.cfg_dirty, "note": self.run_note,
                "config": C.to_dict(cfg), "problems": [asdict(p) for p in problems], "plans": plans,
                "boards": info, "models": models.table(), "model_choices": models.CHOICES,

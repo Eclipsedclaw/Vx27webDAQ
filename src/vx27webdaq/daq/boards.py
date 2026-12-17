@@ -42,6 +42,28 @@ class BoardError(RuntimeError):
     """A board that cannot be reached, or refuses a parameter or a command."""
 
 
+def connect_hint(uri: str, message: str) -> str:
+    """What to look at when CAEN FELib cannot connect to the board at uri (message: what it said). CAEN Dig2 says
+    "Network is unreachable" for a USB board whose USB network is not up here, "Operation canceled" when nothing
+    answered within its 4 s, "Connection refused" when the computer at that address is not a board (or its server is
+    not up yet)."""
+    from vx27webdaq.core.config import board_link, usb_ipv6
+    kind, value = board_link(uri)
+    low = message.lower()
+    if kind == "usb":
+        return (f"USB: is the board on and its USB cable in a USB 3 port of this computer? Its USB network must be up "
+                f"here: `ip -6 addr` shows an address fda7:cae0:…, and `ping -6 -c 3 {usb_ipv6(value)}` answers; the "
+                f"PID {value} must be the number on the board's label (INSTALL.md, Boards on USB)")
+    if kind == "ethernet":
+        if "refused" in low:
+            return (f"Ethernet: the computer at {value} answers but takes no connection: is it a Digitizer 2.0 board, and "
+                    "has it finished starting up after it was switched on?")
+        return (f"Ethernet: is the board on and its cable in? From this computer, `ping -c 3 {value}` must answer: the "
+                "computer needs an address in the boards' network (the lab's boards are on 192.168.0.x; "
+                "src/vx27webdaq/daq/README.md, The boards' network)")
+    return ""
+
+
 def identify(board) -> dict:
     """The facts of a board, as numbers where they are numbers; the ones it lacks are left out."""
     out = {}
@@ -195,7 +217,8 @@ class RealBoard:
         try:
             self.dev = device.connect(uri)
         except error.Error as err:
-            raise BoardError(f"cannot connect to {uri}: {err}") from None
+            hint = connect_hint(uri, str(err))
+            raise BoardError(f"cannot connect to {uri}: {err}" + (f". {hint}" if hint else "")) from None
         self.ep = None
         self.data = None
 

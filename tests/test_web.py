@@ -517,6 +517,18 @@ class BoardCheckTests(WebTestCase):
         self.assertEqual(r.status, 409)
         await self.wait(self.ended, 30, "the end of the run")
 
+    async def test_facts_only_at_the_address_checked(self):
+        """What Check boards found counts in the configuration check only while the board keeps the address it was
+        checked at: moved to another address (e.g. from Ethernet to USB) it may be another board."""
+        bc, cfg = self.station.boards, self.station.cfg
+        bc.simulator = False
+        bc.results = {"b0": {"ok": True, "uri": cfg.boards[0].uri, "facts": {"model": "V2745", "serial": "7"}}}
+        self.assertEqual(bc.facts(), {"b0": {"model": "V2745", "serial": "7"}})
+        self.assertIn("boards[0].model", {p.where for p in self.station.check(cfg, bc.facts())})
+        cfg.boards[0].uri = "dig2://caen.internal/usb/16218"
+        self.assertEqual(bc.facts(), {})
+        self.assertNotIn("boards[0].model", {p.where for p in self.station.check(cfg, bc.facts())})
+
     async def test_send_to_boards(self):
         """Send to boards: every board switched on is reset and gets the configuration being edited, now; a board
         that refuses a parameter says which; not during a run, and a run does not start while it goes."""

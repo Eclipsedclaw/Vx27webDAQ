@@ -20,7 +20,7 @@ cd Vx27webDAQ
    ./setup.sh
    ```
 
-2. Once, the CAEN libraries (FELib v1.4.0 and Dig2 v1.9, open source from CAEN's GitHub, pinned in the script) into `caen/`, as your normal user (no sudo; a few minutes):
+2. Once, the CAEN libraries (FELib v1.4.0 and Dig2 v1.9, open source from CAEN's GitHub, pinned in the script) into `caen/`, as your normal user (no sudo; about 10 minutes with `--jobs 4`):
 
    ```bash
    ./caen_libs.sh                    # --jobs N, --with-boost DIR (see --help)
@@ -41,6 +41,35 @@ cd Vx27webDAQ
 6. The service: `sudo systemctl status vx27webdaq`, `sudo systemctl restart vx27webdaq`, `sudo journalctl -u vx27webdaq`. Remove everything: `sudo systemctl disable --now vx27webdaq; sudo rm -rf /opt/Vx27webDAQ /usr/local/bin/vx27webdaq /etc/systemd/system/vx27webdaq.service`.
 
 To try the page from this folder without the service, as yourself: `./run_web.sh serve --port 8771` (your own settings and accounts; turn on the simulator on the Settings page to run without boards).
+
+## Boards on USB
+
+Each board is reached over Ethernet or over its USB-C port (USB 3.1 Gen1, up to 280 MB/s; one cable per board, into a USB 3 port of the DAQ computer), and one crate may mix both. On the Configuration page set the board's **connection**: *Ethernet* with its IP address (factory default 192.168.0.254), or *USB* with its PID, the number on the board's label (e.g. 16218), which gives the address `dig2://caen.internal/usb/16218`. The link carries only the commands and the data: the CLK and TRG cables between the boards stay the same. Each board may be in the configuration once: the board check finds a board that is there twice (once per link) by its serial.
+
+Over USB a board is a small IPv6 network on the cable. CAEN FELib talks to `fda7:cae0:H:L::1`, H:L being the PID in hexadecimal (16218 = 0x3f5a, so `fda7:cae0:0:3f5a::1`; the page shows it under the PID); on Linux a board with a second USB interface sends its data over `fda6:cae0:H:L::1`. The DAQ computer therefore needs the board's USB network interfaces up, with IPv6:
+
+1. With the board on and plugged in, `ip -br link` shows one or two new interfaces (names like `enx…` or `usb0`; `sudo dmesg | tail` names the driver: `rndis_host`, `cdc_ether` or `cdc_ncm`).
+2. `ip -6 addr` shows an address starting with `fda7:cae0:` on one of them, and `ping -6 -c 3 fda7:cae0:0:3f5a::1` (the board's address) answers. Then **Check boards** on the Run page.
+3. If not, the interfaces are down or take no IPv6 setup. A desktop Ubuntu (NetworkManager) normally brings them up by itself (IPv6: Automatic). On Ubuntu Server (netplan) a file such as `/etc/netplan/60-caen-usb.yaml`, then `sudo netplan apply`:
+
+   ```yaml
+   network:
+     version: 2
+     ethernets:
+       caen-usb:
+         match:
+           driver: ["rndis_host", "cdc_ether", "cdc_ncm"]
+         accept-ra: true
+         link-local: [ipv6]
+         mtu: 15000
+         optional: true          # the computer does not wait for these at boot
+   ```
+
+   **Not yet tried with our boards:** steps 1–3 follow CAEN's library (the addresses above) but the computer's side has not been seen working yet. Check it at the first USB connection and correct this section.
+
+**Speed:** CAEN reached 280 MB/s over USB 3 on Linux with an MTU of 15000; with Linux's usual 1500 it is much less (WaveDump2 manual, ch. 19). `ip link` shows the MTU, `sudo ip link set dev IFACE mtu 15000` sets it until the board is plugged in again (lasting: `mtu` in the netplan file).
+
+**Other forms:** the connection *address as typed* keeps any address CAEN FELib takes: `dig2://caen.internal/usb?pid=PID`, the older `dig2://usb:PID`, a name instead of an IP address, and CAEN's options after `?`, e.g. `dig2://192.168.0.72?cmdtimeout=10` (each command to the board gives up after 10 s; by default CAEN FELib waits without a limit, and a board whose link breaks is noticed only after about a minute).
 
 ## Upgrading from ALAB DAQ
 

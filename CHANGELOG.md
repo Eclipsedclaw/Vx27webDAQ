@@ -5,6 +5,11 @@ What changed in each version of Vx27webDAQ (ALAB DAQ until v0.0.18). Write the n
 
 ## Unreleased
 
+## v0.1.36 (2026-12-17)
+
+- USB or Ethernet per board: the Configuration page's *connection* sets how each board is reached: *Ethernet* and its IP address (or name), *USB* and its PID (the number on the board's label; the page shows the board's USB address fda7:cae0:…), or *address as typed* (any address CAEN FELib takes, with CAEN's options such as `?cmdtimeout=10`). One crate may mix them; the clock and trigger cables stay the same. The configuration check reads every address as CAEN Dig2 does (`dig2://caen.internal/usb/PID`, `dig2://caen.internal/usb?pid=PID`, the older `dig2://usb:PID`, an IPv4 address, a name, `[IPv6]`, options after `?`) and refuses a malformed address and the same board twice: by its address, or by its serial after Check boards (a board in the configuration once on USB and once on Ethernet). A board check's answer now counts only for the address it checked. A board that cannot be reached says what to look at: on USB the cable, the computer's USB network and the PID; on Ethernet `ping` and the boards' network. Tried with the real CAEN libraries (no board): every USB form is taken, and a missing USB board fails at once.
+- First session with the boards: INSTALL.md *Boards on USB* (the computer's USB network, how to check it, MTU 15000 for full speed; not yet tried with our boards) and a step-by-step first session with real boards in src/vx27webdaq/daq/README.md; the README's state and a USB row in *If something goes wrong*; `caen_libs.sh` takes about 10 minutes with `--jobs 4`.
+
 ## v0.1.35 (2026-12-17)
 
 - Live plots at the refresh rate: the server reads the run's live files at twice the page's refresh rate (every 250 ms with the default 500 ms), so each request of the page finds a newer event. Before, it read them every refresh time plus up to one 200 ms tick, which beat against the page's requests: one answer in five had nothing new (the live plots changed 1.6 times a second instead of 2).

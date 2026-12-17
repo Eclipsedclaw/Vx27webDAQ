@@ -85,10 +85,13 @@ class BoardCheck:
             pass
 
     def facts(self) -> dict:
-        """name -> what the board said, for the configuration check (simulated answers do not count)."""
+        """name -> what the board said, for the configuration check (simulated answers do not count), only from
+        boards checked at the address they have now: a board moved to another address (e.g. from Ethernet to USB)
+        may be another board."""
         if self.simulator:
             return {}
-        return {name: r.get("facts", {}) for name, r in self.results.items() if r.get("ok")}
+        now = {b.name: b.uri for b in self.station.cfg.boards}
+        return {name: r.get("facts", {}) for name, r in self.results.items() if r.get("ok") and r.get("uri") == now.get(name)}
 
     def view(self) -> dict:
         rows = []

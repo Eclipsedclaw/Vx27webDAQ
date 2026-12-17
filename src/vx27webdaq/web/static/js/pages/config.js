@@ -122,6 +122,9 @@ export function configPage(root, app) {
   let timer = null;                               // an edit waiting to go (400 ms after the last)
   let pendingRebuild = false;                     // an edit that changes the form: built again from the server's answer
   let inputs = {};
+  const USB_URI = "dig2://caen.internal/usb/";    // + the PID: a board on USB (CAEN Dig2)
+  const typedAddress = new Set();                 // boards (by name) whose address is edited as typed
+  const linkMemory = new Map();                   // "name|ethernet" / "name|usb": what was typed there, while the page is open
 
   // ---- the note ----
   let noteTimer = null;
@@ -340,6 +343,64 @@ export function configPage(root, app) {
     return el;
   }
 
+  // ---- how a board is reached: Ethernet (its IP address or name) or USB (its PID) ----
+  // Either gives the address CAEN FELib opens, dig2://IP-ADDRESS or dig2://caen.internal/usb/PID (the server checks it:
+  // config.board_link). "address as typed" keeps any other form, e.g. with CAEN's options (?cmdtimeout=10)
+  function linkOf(uri) {
+    const m = /^dig2:\/\/(.*)$/i.exec(uri || "");
+    if (!m) return { kind: "address", value: uri || "" };
+    const u = /^caen\.internal\/usb\/(\d*)\/?$/i.exec(m[1]) || /^caen\.internal\/usb\?pid=(\d*)$/i.exec(m[1]) || /^usb:(\d*)\/?$/i.exec(m[1]);
+    if (u) return { kind: "usb", value: u[1] };
+    if (/^[^/?#\s]*\/?$/.test(m[1])) return { kind: "ethernet", value: m[1].replace(/\/$/, "") };
+    return { kind: "address", value: uri };
+  }
+
+  function usbIp(pid) {                       // CAEN Dig2's address of a board on USB: fda7:cae0:PID::1
+    const n = Number(pid);
+    if (!/^\d{1,10}$/.test(String(pid)) || !n || n > 4294967295) return "";
+    return `fda7:cae0:${Math.floor(n / 65536).toString(16)}:${(n % 65536).toString(16)}::1`;
+  }
+
+  function linkMode(b) { return typedAddress.has(b.name) ? "address" : linkOf(b.uri).kind; }
+
+  function linkEditor(b, i) {
+    const mode = linkMode(b), cur = linkOf(b.uri), where = `boards[${i}].uri`;
+    const sel = h("select.input", { disabled: !can, "aria-label": t("connection"), onchange: () => {
+      linkMemory.set(`${b.name}|${mode}`, input.value.trim());          // what was typed there: back to it, it comes back
+      const now = linkOf(b.uri), to = sel.value;
+      typedAddress.delete(b.name);
+      if (to === "address") typedAddress.add(b.name);                   // the address stays; the box shows all of it
+      else b.uri = (to === "usb" ? USB_URI : "dig2://") + (now.kind === to ? now.value : linkMemory.get(`${b.name}|${to}`) ?? "");
+      edited(true);
+      build();
+    } }, [["ethernet", t("Ethernet")], ["usb", t("USB")], ["address", t("address as typed")]]
+      .map(([v, label]) => h("option", { value: v, selected: v === mode }, label)));
+    const input = h("input.input", { disabled: !can, spellcheck: "false", autocomplete: "off", "aria-label": t("address"),
+                                     value: mode === "address" ? b.uri : cur.value, inputmode: mode === "usb" ? "numeric" : "text",
+                                     placeholder: mode === "usb" ? "PID" : mode === "ethernet" ? "192.168.0.254" : "dig2://…",
+                                     oninput: () => {
+                                       const v = input.value.trim();
+                                       b.uri = mode === "usb" ? USB_URI + v : mode === "ethernet" ? `dig2://${v}` : v;
+                                       const ip = document.getElementById(`live-usb-${i}`);
+                                       if (ip) setText(ip, usbIp(v) ? t("USB link {ip}", { ip: usbIp(v) }) : "");
+                                       edited();
+                                     } });
+    input.style.width = mode === "address" ? "min(320px, 100%)" : mode === "usb" ? "110px" : "200px";
+    inputs[where] = input;
+    return [sel, input];
+  }
+
+  function linkHint(b, i) {
+    const mode = linkMode(b);
+    if (mode === "usb") {
+      const ip = usbIp(linkOf(b.uri).value);
+      return [t("the PID: the number on the board's label; its USB cable in a USB 3 port of this computer (INSTALL.md: Boards on USB)"),
+              " ", h("span.mono", { id: `live-usb-${i}` }, ip ? t("USB link {ip}", { ip }) : "")];
+    }
+    if (mode === "ethernet") return t("the board's IP address or name; the factory address is 192.168.0.254");
+    return t("as CAEN FELib opens it: dig2://IP-ADDRESS or dig2://caen.internal/usb/PID, CAEN's options after ? (e.g. ?cmdtimeout=10)");
+  }
+
   function select(options, get, set, where, rebuild = true) {
     const el = h("select.input", { disabled: !can, onchange: () => { set(el.value); edited(rebuild); if (rebuild) build(); } },
                  options.map(([v, label]) => h("option", { value: String(v), selected: String(v) === String(get()) }, label)));
@@ -485,8 +546,7 @@ export function configPage(root, app) {
     const choices = c.model_choices.includes(b.model) ? c.model_choices : [b.model, ...c.model_choices];
     grid.append(
       ...field(t("name"), text(() => b.name, (v) => { b.name = v; }, `boards[${i}].name`, "120px"), t("in file names and on the page: letters, digits, _ . -")),
-      ...field(t("address"), text(() => b.uri, (v) => { b.uri = v; }, `boards[${i}].uri`, "min(320px, 100%)"),
-               t("dig2://IP-ADDRESS (Ethernet) or dig2://usb:PID (USB 3); the factory address is 192.168.0.254")),
+      ...field(t("connection"), linkEditor(b, i), linkHint(b, i)),
       ...field(t("model"), select(choices.map((m) => [m, m]), () => b.model, (v) => { setModel(b, v); b.n_channels = 0; }, `boards[${i}].model`),
                ((m) => (m ? t(m.text) : ""))(c.models.find((m) => b.model.includes(m.family)))),
       ...field(t("channels"), channelCount(b, i, info), t("its inputs, as Check boards reads them: 64 on a VX2740, 32 or 16 on a VX2730")),
