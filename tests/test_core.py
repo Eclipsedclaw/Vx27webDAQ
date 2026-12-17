@@ -815,6 +815,60 @@ class RootTests(unittest.TestCase):
         self.assertTrue(same, why)
 
 
+class LongRunTests(unittest.TestCase):
+    """What a long run keeps does not grow with its length: the DAQ program's errors and warnings, a warning that
+    repeats, the server's MB/s history, the lock of a file that cannot be read."""
+
+    def test_errors_and_repeated_warnings(self):
+        import contextlib
+        import io
+        from vx27webdaq.daq import engine
+        d = folder("long_errors")
+        C.save_config(small(C.default_config()), os.path.join(d, "config.json"), run_name="run00001")
+        run = engine.Run(d)
+        key, text = "swtrigger 0", "b0: the board refused SendSwTrigger"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            for k in range(engine.LOG_KEEP + 50):
+                run.log(f"error {k}", "error")
+            for _ in range(100):                    # e.g. ten periodic software triggers a second, all refused
+                run.warn_repeat(key, text)
+            left, last = run._repeats[key]
+            run._repeats[key] = (left, last - engine.REPEAT_S)     # REPEAT_S later
+            run.warn_repeat(key, text)
+        self.assertEqual((run.n_errors, len(run.errors)), (engine.LOG_KEEP + 50, engine.LOG_KEEP))
+        self.assertEqual(run.errors[-1], f"error {engine.LOG_KEEP + 49}")
+        self.assertEqual(run.n_warnings, 2)
+        self.assertIn("(and 99 times more in the last 10 s)", run.warnings[-1])
+        self.assertEqual(out.getvalue().count("refused SendSwTrigger"), 2)
+
+    def test_mbps_history(self):
+        """One point a second: past MBPS_KEEP points every second older point goes, the newest stays."""
+        from vx27webdaq.web import runs
+        d = folder("long_mbps")
+        a = runs.Active(run_dir=d, cfg=None, run_name="run00001", command=[], started=0.0, started_by="test",
+                        simulator=True, wrapper_pid=0)
+        a.mbps = [[float(t), 1.0] for t in range(1, runs.MBPS_KEEP + 1)]
+        with open(a.path("status.json"), "w", encoding="utf-8") as f:
+            json.dump({"phase": "running", "t": runs.MBPS_KEEP + 1, "boards": [{"mbps": 2.5}]}, f)
+        manager = runs.RunManager.__new__(runs.RunManager)         # only _read_status: no station needed
+        self.assertTrue(manager._read_status(a))
+        self.assertEqual(len(a.mbps), runs.MBPS_KEEP // 2 + 1)
+        self.assertEqual([p[0] for p in a.mbps[:3]], [1.0, 3.0, 5.0])
+        self.assertEqual(a.mbps[-1], [runs.MBPS_KEEP + 1, 2.5])
+
+    def test_unreadable_file_lock(self):
+        """A file that cannot be opened leaves no lock behind (before, one stayed per such path)."""
+        from vx27webdaq.web.files import DataFiles
+        d = folder("long_files")
+        bad = os.path.join(d, "run00001_b0.raw")
+        with open(bad, "wb") as f:
+            f.write(b"not a raw file " * 20)
+        files = DataFiles(lambda: [("data", d)])
+        for _ in range(3):
+            with self.assertRaises(Exception):
+                files._acquire(bad)
+        self.assertEqual(files._opening, {})
+
 
 class RepositoryTests(unittest.TestCase):
     """Only the code, the scripts and their documents go into git (and to GitHub): no data, ever."""

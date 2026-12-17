@@ -612,7 +612,13 @@ class DataFiles:
                     f.users += 1
                     self._open.move_to_end(path)
                     return f
-            new = OpenFile(path)
+            try:
+                new = OpenFile(path)
+            except BaseException:           # a file that cannot be read: its lock goes too (one per such path was kept)
+                with self._lock:
+                    if self._opening.get(path) is opening:
+                        self._opening.pop(path, None)
+                raise
             with self._lock:
                 old = self._open.pop(path, None)
                 if old is not None:

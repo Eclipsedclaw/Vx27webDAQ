@@ -173,7 +173,7 @@ export default {
 
     const ro = new ResizeObserver(() => { if (u && plotEl.clientWidth > 20 && plotEl.clientWidth !== u.width) u.setSize({ width: plotEl.clientWidth, height: 260 }); });
     ro.observe(plotEl);
-    const timer = setInterval(() => { if (source === "live" && app.state.run && app.state.run.active) load(); }, 3000);
+    const timer = setInterval(() => { if (source === "live" && app.state.run && app.state.run.active && !document.hidden) load(); }, 3000);
     load();
     return {
       update(type) {

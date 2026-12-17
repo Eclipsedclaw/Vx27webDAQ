@@ -168,7 +168,7 @@ export default {
 
     ctx.on("overview-file", (path) => openFile(path));
     if (source === "file") openFile(file); else loadLive();
-    const timer = setInterval(() => { if (source === "live") loadLive(); }, 2000);
+    const timer = setInterval(() => { if (source === "live" && !document.hidden) loadLive(); }, 2000);
     return {
       update(type) { if (type === "config" && source === "live") loadLive(); },
       unmount() { clearInterval(timer); hideTip(); },

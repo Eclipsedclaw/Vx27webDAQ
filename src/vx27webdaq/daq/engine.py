@@ -62,6 +62,8 @@ STAT_KEYS = ("events", "icr_hz", "rate_hz", "dead_frac")      # derived columns 
 SILENT_WARN_S = 5.0         # a board without any data this long after the start gets a warning
 START_REMIND_S = 60.0       # a master waiting for its hardware start: a line in the log this often
 RATE_WINDOW_S = 10.0
+LOG_KEEP = 200              # errors and warnings kept for status.json (all of them are in the log and counted)
+REPEAT_S = 10.0             # a warning that repeats (a board refusing every software trigger): one line this often
 GRID_SHIFT = 25             # timestamp cells of 2**25 ticks (0.27 s): each board keeps the first event of each
 GRID_KEEP = 16             # cells kept per board
 SET_S = 0.3                # how often the matched set is written (when there is a newer one)
@@ -224,8 +226,10 @@ class Run:
         self.boards = [BoardRun(k, b, n, self.chained) for k, b in enumerate(active)]
         self.crate = None
         self.phase = "starting"
-        self.errors: list[str] = []
-        self.warnings: list[str] = []
+        self.errors: deque = deque(maxlen=LOG_KEEP)        # the newest errors and warnings (status.json); n_errors
+        self.warnings: deque = deque(maxlen=LOG_KEEP)      # counts every error: one decides the exit code
+        self.n_errors = self.n_warnings = 0
+        self._repeats: dict = {}        # key -> (times left out of the log since its last line, time of that line)
         self.stop_reason = ""
         self.stop_requested = ""
         self.kill_requested = False
@@ -264,8 +268,21 @@ class Run:
             sys.stdout.flush()
         if level == "error":
             self.errors.append(text)
+            self.n_errors += 1
         elif level == "warning":
             self.warnings.append(text)
+            self.n_warnings += 1
+
+    def warn_repeat(self, key: str, text: str) -> None:
+        """A warning that may come many times a second (e.g. a board refusing every periodic software trigger): the
+        first goes into the log at once, then at most one line every REPEAT_S, with how many were left out."""
+        now = time.monotonic()
+        left_out, last = self._repeats.get(key, (0, None))
+        if last is not None and now - last < REPEAT_S:
+            self._repeats[key] = (left_out + 1, last)
+            return
+        self._repeats[key] = (0, now)
+        self.log(text + (f" (and {left_out} times more in the last {now - last:.0f} s)" if left_out else ""), "warning")
 
     def status(self, force: bool = False) -> None:
         now = time.monotonic()
@@ -281,7 +298,7 @@ class Run:
                 "matching": self.sync.view() if self.sync else {"applies": False, "why": self.sync_why},
                 "events": sum(b["events"] for b in boards), "bytes": sum(b["bytes"] for b in boards),
                 "stop_reason": self.stop_reason, "stop_requested": self.stop_requested,
-                "errors": self.errors[-20:], "warnings": self.warnings[-20:], "time": time.time(),
+                "errors": list(self.errors)[-20:], "warnings": list(self.warnings)[-20:], "time": time.time(),
                 "changes": self.changes[-200:], "force_targets": [self.boards[k].name for k in C.force_targets(self.cfg)]}
         try:
             write_json(self.status_path, data)
@@ -341,7 +358,7 @@ class Run:
             self.run()
         except Exception as err:                    # anything unexpected, even while closing: still the end below
             self.log(f"internal error: {err!r}", "error")
-        code = 0 if self.boards and not self.errors and all(b.ended == "stop record" for b in self.boards) else 1
+        code = 0 if self.boards and not self.n_errors and all(b.ended == "stop record" for b in self.boards) else 1
         try:
             self.summary()
         except Exception as err:
@@ -952,7 +969,7 @@ class Run:
                         try:
                             self.boards[k].board.cmd("SendSwTrigger")
                         except BoardError as err:
-                            self.log(f"{self.boards[k].name}: {err}", "warning")
+                            self.warn_repeat(f"swtrigger {k}", f"{self.boards[k].name}: {err}")
                 next_sw += period
                 if now - next_sw > 1.0:             # far behind (a slow moment): do not send a burst
                     next_sw = now + period
@@ -1077,5 +1094,5 @@ class Run:
                 ids += f", {b.stats['lost']} triggers lost (the board's count)"
             self.log(f"{b.name}: {b.events} events, {b.bytes / 1e6:.2f} MB{ids}, ended: {b.ended or 'not started'}; "
                      f"files: {files}")
-        ok = not self.errors and self.boards and all(b.ended == "stop record" for b in self.boards)
+        ok = not self.n_errors and self.boards and all(b.ended == "stop record" for b in self.boards)
         self.log(f"run {self.run_name} {'ended' if ok else 'FAILED'}" + (f" ({self.stop_reason})" if self.stop_reason else ""))

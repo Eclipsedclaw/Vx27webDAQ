@@ -53,6 +53,7 @@ DAQ_MARKER = "vx27webdaq.daq run"
 WRAPPER_MARKER = "vx27webdaq.web.wrapper"
 REATTACH_RETRY_S = 5.0      # a run folder that cannot be read after a restart: tried again this often
 CONTROL_WAIT_S = 6.0        # how long a command to the DAQ program during the run may take
+MBPS_KEEP = 4000            # points of the run's MB/s kept: past that, every second older point goes (a long run)
 LIVE_PATH = re.compile(r"^/ch/(\d+)/par/(DCOffset|TriggerThr)$", re.IGNORECASE)
 
 
@@ -522,7 +523,9 @@ class RunManager:
                 await self.reattach()
             return
         now = time.time()
-        live = now - a.last_poll >= self.station.settings.refresh_ms / 1000
+        # the live files are read at twice the page's refresh rate: a page asking every refresh_ms then finds a newer
+        # event at each request (at the same rate the two beat against each other: some plots wait two refreshes)
+        live = now - a.last_poll >= self.station.settings.refresh_ms / 2000
         if live:
             a.last_poll = now
         got = await asyncio.to_thread(self._poll, a, live)
@@ -592,6 +595,8 @@ class RunManager:
         t = status.get("t") or 0
         if status.get("phase") == "running" and (not a.mbps or t > a.mbps[-1][0] + 0.9):
             a.mbps.append([round(t, 1), round(total, 3)])
+            if len(a.mbps) > MBPS_KEEP:     # one point a second for days: the older the coarser, the newest stays
+                a.mbps = a.mbps[:-1:2] + a.mbps[-1:]
         for path in a.data_files():
             if path not in a.side_files:
                 self._write_side(a, path)

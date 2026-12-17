@@ -5,6 +5,12 @@ What changed in each version of Vx27webDAQ (ALAB DAQ until v0.0.18). Write the n
 
 ## Unreleased
 
+## v0.1.35 (2026-12-17)
+
+- Live plots at the refresh rate: the server reads the run's live files at twice the page's refresh rate (every 250 ms with the default 500 ms), so each request of the page finds a newer event. Before, it read them every refresh time plus up to one 200 ms tick, which beat against the page's requests: one answer in five had nothing new (the live plots changed 1.6 times a second instead of 2).
+- Lighter Run page: the progress bar no longer animates its width (the animation laid the page out at every frame, about 50 times a second during a run; now 4), the number formats are made once instead of at every number shown, and the live plots, the Overview and Board housekeeping skip their updates while the browser tab is hidden. In a 20-minute soak test (the lab crate, every channel on) the page used 17 % of a CPU core instead of 38 %, while showing more updates.
+- Long runs keep less: the DAQ program keeps the newest 200 errors and warnings for the status (every one is in the log and counted, and any error still fails the run); a board refusing the periodic software triggers is logged at once and then once every 10 s with how many were left out (before, one line per trigger); the server keeps at most 4000 points of the run's MB/s (older points thinned out, the newest kept); a data file that cannot be opened no longer leaves a lock behind. Soak tests of 38 and 20 minutes found the memory of the page, the server and the DAQ program flat.
+
 ## v0.1.34 (2026-11-10)
 
 - Reload after an update: a page open during an update loads again by itself. Before, after `build.sh` restarted the server, an open page came back with its old code but showed the server's new version in the top bar, so what was new (e.g. Close file in v0.1.33) was missing with no sign why. Now the page compares its own version (of its HTML) with the server's at each connection; when they differ it sends the edits it still holds and loads again (once per version, so that a cache in between cannot make it load again and again: the top bar then shows both versions and says to press Ctrl+Shift+R). The top bar shows the version of the page's code.

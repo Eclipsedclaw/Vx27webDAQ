@@ -1025,7 +1025,8 @@ export function wavePanel(app, { onBoard } = {}) {
   showControls();
   enlarge(null);
   setView(viewMode);
-  const timer = setInterval(() => { if (source === "live" && !paused) { if (viewMode === "combined") combo.load(false); else load(false); } },
+  // a hidden browser tab asks nothing (the server would work out plots nobody sees); shown again, the next tick loads
+  const timer = setInterval(() => { if (source === "live" && !paused && !document.hidden) { if (viewMode === "combined") combo.load(false); else load(false); } },
                             Math.max(200, app.state.settings.values.refresh_ms || 500));
   refreshLiveBoards();             // then the live view's boards, and the first live load
   requestAnimationFrame(() => { layout(); if (source === "file") { if (file) openFile(file); } else if (liveBoards) load(true); });

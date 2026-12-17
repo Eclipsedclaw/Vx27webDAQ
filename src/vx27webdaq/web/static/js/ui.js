@@ -86,10 +86,19 @@ export function icon(name, cls) {
 }
 
 // ---- numbers and times ----
-export function fmtInt(n) { return n === null || n === undefined ? "—" : Math.round(n).toLocaleString("en-US"); }
+// one formatter per number of digits, made once: toLocaleString with options builds a new one at every call (the
+// Run page formats its tables several times a second)
+const INT_FORMAT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const NUM_FORMATS = new Map();
+export function fmtInt(n) { return n === null || n === undefined ? "—" : INT_FORMAT.format(Math.round(n)); }
 export function fmtNum(n, digits = 2) {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
-  return Number(n).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  let f = NUM_FORMATS.get(digits);
+  if (!f) {
+    f = new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    NUM_FORMATS.set(digits, f);
+  }
+  return f.format(Number(n));
 }
 export function fmtCompact(n) {
   if (n === null || n === undefined) return "—";
