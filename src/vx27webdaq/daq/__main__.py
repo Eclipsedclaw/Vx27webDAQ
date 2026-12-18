@@ -27,7 +27,7 @@ import time
 
 def check(args) -> int:
     from vx27webdaq.core import config as C
-    from vx27webdaq.daq.boards import BoardError, housekeeping, open_board
+    from vx27webdaq.daq.boards import CMD_TIMEOUT_S, BoardError, housekeeping, open_board
     try:
         cfg, _ = C.load_config(args.config)
     except (OSError, C.ConfigError) as err:
@@ -49,7 +49,7 @@ def check(args) -> int:
         out = {"name": b.name, "uri": b.uri, "ok": False, "time": time.time()}
         board = None
         try:
-            board = open_board(b.uri, crate, b.name)
+            board = open_board(b.uri, crate, b.name, CMD_TIMEOUT_S)
             out["facts"] = board.identify()
             out["monitors"] = housekeeping(board)
             out["ok"] = True
@@ -80,10 +80,12 @@ def apply(args) -> int:
     """Send the configuration to its boards: each board switched on (in chain order: its place decides its
     settings) is checked like at the start of a run, reset, and given every setting of plan(); a refused setting
     with an alternative, or an optional one, is a warning, any other ends that board (the same rules as a run).
-    One JSON line per board: ok, sent (settings set), warnings, error, record_length, pre_trigger."""
+    One JSON line per board: ok, sent (settings set), warnings, error, record_length, pre_trigger; before it, lines
+    {board, step, sent} say how far it is (at least one a second while settings go: the server gives up a board
+    that stays silent, as CAEN Dig2 waits for ever for a board that took the connection and does not answer)."""
     from vx27webdaq.core import config as C
     from vx27webdaq.core import models
-    from vx27webdaq.daq.boards import BoardError, open_board, send_setting
+    from vx27webdaq.daq.boards import CMD_TIMEOUT_S, BoardError, open_board, send_setting
     try:
         cfg, _ = C.load_config(args.config)
     except (OSError, C.ConfigError) as err:
@@ -104,9 +106,15 @@ def apply(args) -> int:
         if args.board and b.name not in args.board:
             continue
         out = {"name": b.name, "uri": b.uri, "ok": False, "sent": 0, "warnings": [], "time": time.time()}
-        board = None
+        board, said = None, [time.monotonic()]
+
+        def step(what, every=0.0):
+            if time.monotonic() - said[0] >= every:
+                said[0] = time.monotonic()
+                print(json.dumps({"board": b.name, "step": what, "sent": out["sent"]}), flush=True)
         try:
-            board = open_board(b.uri, crate, b.name)
+            step("connecting")
+            board = open_board(b.uri, crate, b.name, CMD_TIMEOUT_S)
             f = board.identify()
             if f.get("fw_type", "").lower() != "scope":
                 raise BoardError(f"it runs the {f.get('fw_type', 'unknown')} firmware; Vx27webDAQ needs the Scope firmware")
@@ -116,11 +124,13 @@ def apply(args) -> int:
             if f.get("channels") and f["channels"] != len(b.channels):
                 raise BoardError(f"it has {f['channels']} channels; the configuration has {len(b.channels)}")
             m = models.from_board(f) if f.get("channels") else models.model(b.model)
+            step("reset")
             board.cmd("Reset")
             refused: set = set()
 
             def took(_setting):
                 out["sent"] += 1
+                step("settings", 1.0)
             for s in C.plan(cfg, k, m):         # the rules of a run (boards.send_setting): a refusal ends the board
                 send_setting(board, s, refused, took, out["warnings"].append)   # unless optional or with alternatives
             try:
@@ -145,7 +155,7 @@ def apply(args) -> int:
 def param(args) -> int:
     """Get or set one parameter of one board, or send it a command: one JSON line {ok, value | error}."""
     from vx27webdaq.core import config as C
-    from vx27webdaq.daq.boards import BoardError, open_board
+    from vx27webdaq.daq.boards import CMD_TIMEOUT_S, BoardError, open_board
     try:
         cfg, _ = C.load_config(args.config)
     except (OSError, C.ConfigError) as err:
@@ -165,7 +175,7 @@ def param(args) -> int:
             return 1
     out, board = {"board": b.name, "ok": False}, None
     try:
-        board = open_board(b.uri, crate, b.name)
+        board = open_board(b.uri, crate, b.name, CMD_TIMEOUT_S)
         if args.get:
             out.update(path=args.get, value=board.get(args.get))
         elif args.set:

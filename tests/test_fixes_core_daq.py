@@ -552,7 +552,7 @@ class SettingRuleTests(unittest.TestCase):
         p = subprocess.run([sys.executable, "-m", "vx27webdaq.daq", "apply", path, "--simulate",
                             "--fail value:vx2730:AcqTriggerSource:SwTrg", "--board", "vx2730"],
                            capture_output=True, text=True, env=env, timeout=60)
-        res = [json.loads(x) for x in p.stdout.splitlines() if x.startswith("{")]
+        res = [r for r in (json.loads(x) for x in p.stdout.splitlines() if x.startswith("{")) if "name" in r]
         self.assertEqual((p.returncode, res[0]["ok"]), (0, True), p.stdout + p.stderr)
         self.assertEqual(res[0]["sent"], len(C.plan(cfg, 0, models.from_board({"model": "VX2730", "channels": 16}))))
         self.assertIn("sending instead /par/AcqTriggerSource = ITLA", res[0]["warnings"][0])

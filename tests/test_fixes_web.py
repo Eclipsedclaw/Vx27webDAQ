@@ -7,6 +7,7 @@ Every test has its own settings, accounts and folders in .test_tmp/web/<test> (s
 import asyncio
 import json
 import os
+import sys
 import threading
 import time
 import types
@@ -932,6 +933,35 @@ class BoardTests(FixTestCase):
         r = await self.client.post("/api/boards/check", headers=CHANGE)  # possible again
         self.assertEqual(r.status, 200, await r.text())
         await self.checked()
+
+    async def test_send_to_boards_keeps_what_came(self):
+        """Send to boards whose program hangs at the second board (one that took the connection and went silent): the
+        first board's answer is kept, the second ends "no answer within the time limit"; meanwhile every page sees how
+        far it is, and a run does not start."""
+        await self.login("oper1")
+        from vx27webdaq.web import boardcheck
+        script = "\n".join(["import json, sys, time", "say = lambda d: print(json.dumps(d), flush=True)",
+                            'say({"board": "b0", "step": "connecting", "sent": 0})',
+                            'say({"name": "b0", "uri": "x", "ok": True, "sent": 7, "warnings": [], "record_length": 64, "pre_trigger": 16})',
+                            'say({"board": "b1", "step": "connecting", "sent": 0})', "time.sleep(60)"])
+        real = asyncio.create_subprocess_exec
+
+        async def hanging(*cmd, **kw):
+            return await real(sys.executable, "-c", script, **kw)
+
+        async def b1_going():
+            S = (await (await self.client.get("/api/state")).json())["boards"]["sending"]
+            return S and S["going"] and [(b["state"], b.get("step")) for b in S["results"]] == [("ok", "connecting"), ("sending", "connecting")]
+        with mock.patch("asyncio.create_subprocess_exec", hanging), mock.patch.object(boardcheck, "CHECK_TIMEOUT_S", 1):
+            task = asyncio.ensure_future(self.station.boards.apply("oper1"))
+            await self.wait(b1_going, 10, "b1 going")
+            r = await self.client.post("/api/run/start", json={}, headers=CHANGE)
+            self.assertEqual(r.status, 409)
+            res = await asyncio.wait_for(task, 30)
+        self.assertEqual([(b["name"], b["ok"]) for b in res["results"]], [("b0", True), ("b1", False)])
+        self.assertIn("no answer within the time limit", res["results"][1]["error"])
+        self.assertFalse(self.station.boards.view()["sending"]["going"])
+        self.assertFalse(self.station.boards.param_busy)
 
     async def test_cancelled_program_is_killed(self):
         """R17: a board program still running when its task is cancelled (the server stops) is killed."""

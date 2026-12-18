@@ -65,25 +65,46 @@ export async function sendToBoards(app, before) {
   let r;
   try {
     if (before) await before();
-    toast(t("Sending the configuration to {n} boards…", { n: names.length }));
-    r = await post("/api/boards/apply", {}, { timeout: SLOW_MS });
+    r = await sendingDialog(app, post("/api/boards/apply", {}, { timeout: SLOW_MS }), names.length);
   } catch (err) { fail(err); return; }
   const good = r.results.filter((b) => b.ok).length;
-  const rows = r.results.map((b) => {
-    const warn = b.ok && b.warnings && b.warnings.length;
-    return h(`li.${b.ok ? (warn ? "warning" : "ok") : "error"}`, icon(b.ok && !warn ? "check" : "alert"),
-      h("div.stack", { style: "gap:2px;min-width:0" },
-        h("div", h("b", b.name), b.uri ? h("span.mono.small", ` · ${b.uri}`) : null),
-        b.ok ? h("span", t("took it: {n} parameters; record {len} samples, {pre} before the trigger",
-                          { n: b.sent, len: b.record_length ?? "?", pre: b.pre_trigger ?? "?" }))
-             : h("span.break", b.error || t("no answer")),
-        (b.warnings || []).map((w) => h("span.small.break", w))));
-  });
+  const rows = r.results.map((b) => boardRow(b));
   const all = good === r.results.length;
   await dialog({ title: all ? t("Every board took the configuration") : t("{good} of {n} boards took the configuration", { good, n: r.results.length }),
                  body: h("div.stack", r.simulator ? h("div.notice.warn", icon("alert"), t("Simulated boards (the simulator is ON), not the CAEN cards.")) : null,
                          h("ul.problems", rows),
                          all ? null : h("p.hint", { style: "margin:0" }, t("A run would stop at the same place: correct the configuration (or the board), then send it again."))) });
+}
+
+// one board of Send to boards: waiting, going (the step the server last heard of), or what it said
+function boardRow(b) {
+  const warn = b.ok && b.warnings && b.warnings.length, going = b.state === "waiting" || b.state === "sending";
+  const step = { reset: () => t("resetting"), settings: () => t("{n} parameters sent", { n: b.sent }) }[b.step] || (() => t("connecting"));
+  return h(`li.${going ? "going" : b.ok ? (warn ? "warning" : "ok") : "error"}`,
+    going ? h(`span.led.small${b.state === "sending" ? ".busy.pulse" : ""}`) : icon(b.ok && !warn ? "check" : "alert"),
+    h("div.stack", { style: "gap:2px;min-width:0" },
+      h("div", h("b", b.name), b.uri ? h("span.mono.small", ` · ${b.uri}`) : null),
+      going ? h("span", b.state === "sending" ? step() : t("waiting"))
+      : b.ok ? h("span", t("took it: {n} parameters; record {len} samples, {pre} before the trigger",
+                          { n: b.sent, len: b.record_length ?? "?", pre: b.pre_trigger ?? "?" }))
+           : h("span.break", b.error || t("no answer")),
+      (b.warnings || []).map((w) => h("span.small.break", w))));
+}
+
+// while Send to boards goes (the request `going`): each board as the server says, one after the other; the dialog
+// closes by itself when the answer comes (closed before, nothing changes: the boards go on)
+async function sendingDialog(app, going, n) {
+  const list = h("ul.problems"), hint = h("p.hint", { style: "margin:0" });
+  const draw = () => {
+    const S = app.state.boards && app.state.boards.sending;
+    if (!S || !S.going) return;
+    clear(list, S.results.map((b) => boardRow(b)));
+    setText(hint, t("One board after the other, in chain order. A board that takes the connection but does not answer is given up after {s} s.", { s: S.cmd_timeout_s }));
+  };
+  let close = null, timer = null;
+  const shown = dialog({ title: t("Sending the configuration to {n} boards…", { n }), body: h("div.stack", list, hint),
+                         onOpen: (modal, done) => { close = done; draw(); timer = setInterval(draw, 300); } });
+  try { return await going; } finally { clearInterval(timer); if (close) close(null); await shown; }
 }
 
 // a sequence of runs is going, also in the pause between two of its runs: the boards are the DAQ's
@@ -261,9 +282,10 @@ export function runPage(root, app) {
     if (when) setText(when, C && C.checked_at ? t("boards checked {time} by {who}", { time: new Date(C.checked_at * 1000).toLocaleTimeString(), who: C.by }) + (C.simulator ? ` · ${t("simulated")}` : "") : "");
     const active = app.state.run && app.state.run.active;
     const seqGoing = sequenceGoing(app);                 // also between two of its runs: the server refuses a check then
-    checkBtn.disabled = !app.can("control") || Boolean(C && C.running) || Boolean(active) || seqGoing;
+    const sending = Boolean(C && C.sending && C.sending.going);          // Send to boards has the boards
+    checkBtn.disabled = !app.can("control") || Boolean(C && C.running) || Boolean(active) || seqGoing || sending;
     checkBtn.title = active || seqGoing ? t("Not during a run: the table shows the boards") : t("Connect to every board of the configuration and read what it is (model, serial, firmware, temperatures)");
-    sendBtn.disabled = !app.can("control") || Boolean(C && C.running) || Boolean(active) || seqGoing;
+    sendBtn.disabled = !app.can("control") || Boolean(C && C.running) || Boolean(active) || seqGoing || sending;
     sendBtn.title = active || seqGoing ? t("Not during a run: the run sent the configuration to the boards when it started")
                   : t("Reset every board switched on and send it the configuration now, as at the start of a run, without taking data");
   }
@@ -275,15 +297,16 @@ export function runPage(root, app) {
     const shown = active ? r : last;
     const control = app.can("control");
     const seqGoing = sequenceGoing(app);
-    const checking = Boolean(app.state.boards && app.state.boards.running);    // a board check has the boards
+    const B = app.state.boards || {};
+    const checking = Boolean(B.running || (B.sending && B.sending.going));     // a board check or Send to boards has them
     startBtn.disabled = !control || active || seqGoing || checking;           // between two runs of a sequence too
-    startBtn.title = checking ? t("checking…") : "";
+    startBtn.title = checking ? (B.running ? t("checking…") : t("sending…")) : "";
     stopBtn.disabled = !control || !active || Boolean(r.stop_sent_at);
     const killOk = active && r.stop_sent_at && (app.serverNow() - r.stop_sent_at) > r.kill_after_s;   // the server's seconds
     killBtn.disabled = !control || !killOk;
     const seq = app.state.sequence;
     seqBtn.disabled = !control || active || seqGoing || checking;
-    seqBtn.title = checking ? t("checking…") : t("Runs one after the other: N repeats, or a scan of a threshold, a DC offset or any parameter");
+    seqBtn.title = checking ? (B.running ? t("checking…") : t("sending…")) : t("Runs one after the other: N repeats, or a scan of a threshold, a DC offset or any parameter");
     showSequence(seq);
     const targets = (active && r.force_targets) || [];
     forceBtn.disabled = !control || !active || r.phase !== "running" || !targets.length || Boolean(r.stop_sent_at);

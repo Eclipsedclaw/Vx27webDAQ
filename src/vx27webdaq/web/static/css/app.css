@@ -453,6 +453,7 @@ details.explain p { margin: 6px 0 0; font-size: 12.5px; color: var(--text-2); li
 .problems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .problems li { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: var(--radius-sm); }
 .problems li svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.problems li > .led { margin: 5px 4px 0; }                 /* a board of Send to boards still going */
 .problems li.error { background: var(--critical-soft); color: var(--critical-text); }
 .problems li.warning { background: var(--warning-soft); color: var(--warning-text); }
 .problems li.ok { background: var(--good-soft); color: var(--good-text); }

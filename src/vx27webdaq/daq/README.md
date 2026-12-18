@@ -10,7 +10,7 @@ The web server never talks to the boards itself; it starts these, each a process
 |---|---|
 | `python -m vx27webdaq.daq run FOLDER [--simulate "OPTIONS"]` | a run: the configuration in `FOLDER/config.json` |
 | `python -m vx27webdaq.daq check CONFIG.json [--trees FOLDER]` | **Check boards**: one JSON line per board (model, serial, firmware, temperatures), and its parameter tree |
-| `python -m vx27webdaq.daq apply CONFIG.json` | **Send to boards**: every board switched on reset and given every parameter, no data taken; one JSON line per board |
+| `python -m vx27webdaq.daq apply CONFIG.json` | **Send to boards**: every board switched on reset and given every parameter, no data taken; one JSON line per board, and before it lines `{board, step, sent}` with how far it is |
 | `python -m vx27webdaq.daq param CONFIG.json --board NAME (--get PATH \| --set PATH VALUE \| --cmd COMMAND)` | the manual controller (Tools → Boards) |
 
 ## A run

@@ -542,6 +542,9 @@ class BoardCheckTests(WebTestCase):
         self.assertTrue(all(b["ok"] and b["sent"] > 5 and not b["warnings"] for b in got.values()), got)
         self.assertEqual([(got[n]["record_length"], got[n]["pre_trigger"]) for n in ("b0", "b1")], [(64, 16), (256, 64)])
         self.assertEqual(self.station.activity_log[-1]["action"], "sent the configuration to the boards")
+        S = (await (await self.client.get("/api/state")).json())["boards"]["sending"]     # every page saw it go
+        self.assertEqual((S["going"], S["by"], [b["state"] for b in S["results"]]), (False, "oper1", ["ok", "ok"]))
+        self.assertTrue(all(b["step"] in ("reset", "settings") for b in S["results"]), S)  # the program said how far
         # what the page has now (not the file): b1 off -> only b0; a refused parameter fails that board
         self.station.cfg.board("b1").enabled = False
         self.station.settings.simulator_options = self.options + " --fail param:b0:ChEnable"

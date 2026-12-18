@@ -15,6 +15,7 @@ import sys
 import time
 
 from vx27webdaq.core import config as C
+from vx27webdaq.daq.boards import CMD_TIMEOUT_S
 from vx27webdaq.web.settings import PROJECT, write_atomic
 
 CHECK_TIMEOUT_S = 20        # per board
@@ -62,6 +63,7 @@ class BoardCheck:
         self.simulator = False
         self.trees_dir = station.state_dir / "trees"
         self.param_busy = False
+        self.sending: dict | None = None            # the last Send to boards: going, or what each board said
         self._load()
 
     def _file(self):
@@ -100,7 +102,7 @@ class BoardCheck:
             rows.append({"name": b.name, "uri": b.uri, **(r or {"ok": None}),
                          "stale": bool(r and r.get("uri") != b.uri)})
         return {"running": self.running, "checked_at": self.checked_at, "by": self.by, "simulator": self.simulator,
-                "results": rows}
+                "results": rows, "sending": self.sending}
 
     # ---- one user of the boards at a time ----
     def busy(self) -> str:
@@ -244,7 +246,8 @@ class BoardCheck:
     # ---- Send to boards ----
     async def apply(self, user: str) -> dict:
         """Send to boards: the configuration being edited, to every board switched on, now (python -m vx27webdaq.daq
-        apply): reset, then every parameter, as at the start of a run, without taking data. Not during a run."""
+        apply): reset, then every parameter, as at the start of a run, without taking data. Not during a run. Every
+        page sees how far it is (sending, in view()); boards done before a time-out keep what they said."""
         st = self.station
         self.refuse("the run sent the configuration when it started")
         bad = [p for p in C.check_config(st.cfg, check_paths=False, facts=self.facts()) if p.level == "error"]
@@ -255,7 +258,13 @@ class BoardCheck:
         cfg = st.cfg.copy()
         simulator, options, lib = st.settings.use_simulator, st.settings.sim_options(), st.settings.lib_env()
         self.param_busy = True
-        proc = None
+        results = [{"name": b.name, "uri": b.uri, "state": "waiting", "ok": None, "sent": 0, "warnings": []}
+                   for _, b in st.cfg.active()]
+        rows = {r["name"]: r for r in results}
+        self.sending = {"going": True, "by": user or "guest", "started": time.time(), "simulator": simulator,
+                        "cmd_timeout_s": CMD_TIMEOUT_S, "results": results}
+        self.publish()
+        proc, extra, late = None, [], False
         try:
             cfg_path = str(st.state_dir / "apply_config.json")
             C.save_config(cfg, cfg_path)
@@ -265,31 +274,40 @@ class BoardCheck:
             env = dict(os.environ, PYTHONPATH=str(PROJECT / "src"), PYTHONUNBUFFERED="1", OMP_NUM_THREADS="1", **lib)
             proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.DEVNULL, env=env,
                                                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-            try:
-                out, _ = await asyncio.wait_for(proc.communicate(), CHECK_TIMEOUT_S * max(1, len(names)) + 10)
-            except asyncio.TimeoutError:
-                raise CheckError("the boards did not answer in time") from None
+            deadline = time.monotonic() + CHECK_TIMEOUT_S * max(1, len(names)) + 10
+            while True:                     # line by line: one board after the other, as it goes
+                try:
+                    line = await asyncio.wait_for(proc.stdout.readline(), max(0.0, deadline - time.monotonic()))
+                except asyncio.TimeoutError:
+                    late = True
+                    break
+                if not line:
+                    break
+                text = line.decode("utf-8", "replace").strip()
+                try:
+                    r = json.loads(text)
+                except ValueError:
+                    if text:
+                        extra.append(text)       # what the CAEN library printed
+                    continue
+                if not isinstance(r, dict):
+                    continue
+                if r.get("board") in rows:              # how far it is with a board
+                    rows[r["board"]].update(state="sending", step=str(r.get("step", "")), sent=r.get("sent", 0))
+                elif r.get("name") in rows:            # a board done
+                    rows[r["name"]].update(r, state="ok" if r.get("ok") else "error")
+                elif r.get("error"):
+                    raise CheckError(r["error"])
+                self.publish()
         finally:
             await self._end_process(proc)
             self.param_busy = False
-        results, extra = [], []
-        for line in out.decode("utf-8", "replace").splitlines():
-            try:
-                r = json.loads(line)
-            except ValueError:
-                if line.strip():
-                    extra.append(line.strip())       # what the CAEN library printed
-                continue
-            if not isinstance(r, dict):
-                continue
-            if "name" in r:
-                results.append(r)
-            elif r.get("error"):
-                raise CheckError(r["error"])
-        for name in names:
-            if not any(r["name"] == name for r in results):
-                results.append({"name": name, "ok": False, "sent": 0, "warnings": [],
-                                "error": "no answer" + (f" ({' '.join(extra[-2:])})" if extra else "")})
+            for r in results:               # no answer (in time), or stopped in the middle (the server stops)
+                if r["state"] in ("waiting", "sending"):
+                    r.update(state="error", ok=False, error=("no answer within the time limit" if late else "no answer")
+                             + (f" ({' '.join(extra[-2:])})" if extra else ""))
+            self.sending.update(going=False, ended=time.time())
+            self.publish()
         good = sum(1 for r in results if r["ok"])
         st.activity(user, "sent the configuration to the boards", f"{good} of {len(results)} took it")
         return {"results": results, "simulator": simulator}

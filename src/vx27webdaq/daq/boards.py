@@ -42,14 +42,29 @@ class BoardError(RuntimeError):
     """A board that cannot be reached, or refuses a parameter or a command."""
 
 
+CMD_TIMEOUT_S = 10      # Check boards, Send to boards, the manual controller: each command to a board gives up after
+                        # this long (CAEN Dig2's option cmdtimeout; by default it waits for ever for a board that took
+                        # the connection and does not answer). Not in a run, nor when the address has its own.
+
+
+def with_cmd_timeout(uri: str, seconds: int) -> str:
+    """uri with CAEN Dig2's option cmdtimeout=seconds, unless it has one already (typed with the address)."""
+    if not seconds or "cmdtimeout=" in uri.lower():
+        return uri
+    return f"{uri}{'&' if '?' in uri else '?'}cmdtimeout={int(seconds)}"
+
+
 def connect_hint(uri: str, message: str) -> str:
     """What to look at when CAEN FELib cannot connect to the board at uri (message: what it said). CAEN Dig2 says
     "Network is unreachable" for a USB board whose USB network is not up here, "Operation canceled" when nothing
     answered within its 4 s, "Connection refused" when the computer at that address is not a board (or its server is
-    not up yet)."""
+    not up yet), "communication error" when it took the connection and did not answer within cmdtimeout."""
     from vx27webdaq.core.config import board_link, usb_ipv6
     kind, value = board_link(uri)
     low = message.lower()
+    if "communication error" in low and kind in ("usb", "ethernet"):
+        return (f"Something at {usb_ipv6(value) if kind == 'usb' else value} took the connection but did not answer in "
+                "time: a board still starting up after it was switched on, or a board that hangs (switch it off and on)")
     if kind == "usb":
         return (f"USB: is the board on and its USB cable in a USB 3 port of this computer? Its USB network must be up "
                 f"here: `ip -6 addr` shows an address fda7:cae0:…, and `ping -6 -c 3 {usb_ipv6(value)}` answers; the "
@@ -203,7 +218,7 @@ def monitors(board, wanted: dict | None = None) -> dict:
 class RealBoard:
     """A Digitizer 2.0 board through CAEN FELib."""
 
-    def __init__(self, uri: str):
+    def __init__(self, uri: str, cmd_timeout_s: int = 0):
         try:
             from caen_felib import device, error
         except ImportError as err:          # the module, or the C library it loads
@@ -215,7 +230,7 @@ class RealBoard:
         self._error = error
         self.uri = uri
         try:
-            self.dev = device.connect(uri)
+            self.dev = device.connect(with_cmd_timeout(uri, cmd_timeout_s))
         except error.Error as err:
             hint = connect_hint(uri, str(err))
             raise BoardError(f"cannot connect to {uri}: {err}" + (f". {hint}" if hint else "")) from None
@@ -275,8 +290,9 @@ class RealBoard:
             pass
 
 
-def open_board(uri: str, crate=None, name: str = ""):
-    """A board: simulated when a simulator crate is given (sim.Crate), else the real one at uri."""
+def open_board(uri: str, crate=None, name: str = "", cmd_timeout_s: int = 0):
+    """A board: simulated when a simulator crate is given (sim.Crate), else the real one at uri (each command
+    giving up after cmd_timeout_s, when not 0)."""
     if crate is not None:
         return crate.open(uri, name)
-    return RealBoard(uri)
+    return RealBoard(uri, cmd_timeout_s)

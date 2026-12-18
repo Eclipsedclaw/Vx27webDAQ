@@ -275,7 +275,51 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("Boards on USB", usb)
         self.assertIn("ping -c 3 192.168.0.72", connect_hint("dig2://192.168.0.72", "device not found: Operation canceled"))
         self.assertIn("takes no connection", connect_hint("dig2://192.168.0.72", "device not found: Connection refused"))
+        silent = "communication error: Operation canceled"          # it took the connection, then cmdtimeout ran out
+        self.assertIn("Something at 192.168.0.72 took the connection but did not answer", connect_hint("dig2://192.168.0.72", silent))
+        self.assertIn("fda7:cae0:0:3f5a::1 took the connection", connect_hint("dig2://caen.internal/usb/16218", silent))
         self.assertEqual(connect_hint("nonsense", "x"), "")
+
+    def test_command_time_out(self):
+        """Check boards, Send to boards and the manual controller give each command to a board CMD_TIMEOUT_S (CAEN
+        Dig2's option cmdtimeout: without it, a board that took the connection and went silent is waited for for
+        ever); an address with its own keeps it; a run keeps CAEN's default."""
+        import contextlib
+        import io
+        import tempfile
+        import types
+        from unittest import mock
+        from vx27webdaq.daq import boards
+        from vx27webdaq.daq.__main__ import main
+        self.assertEqual(boards.with_cmd_timeout("dig2://192.168.0.72", 10), "dig2://192.168.0.72?cmdtimeout=10")
+        self.assertEqual(boards.with_cmd_timeout("dig2://caen.internal/usb?pid=16218", 10),
+                         "dig2://caen.internal/usb?pid=16218&cmdtimeout=10")
+        self.assertEqual(boards.with_cmd_timeout("dig2://192.168.0.72?CmdTimeout=3", 10), "dig2://192.168.0.72?CmdTimeout=3")
+        self.assertEqual(boards.with_cmd_timeout("dig2://192.168.0.72", 0), "dig2://192.168.0.72")
+        seen = []
+
+        class Error(RuntimeError):
+            pass
+
+        def connect(uri):
+            seen.append(uri)
+            raise Error("device not found: Operation canceled")
+        fake = types.SimpleNamespace(device=types.SimpleNamespace(connect=connect), error=types.SimpleNamespace(Error=Error))
+        cfg = C.default_config()
+        cfg.boards[0].uri = "dig2://192.0.2.1"
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = os.path.join(folder, "c.json")
+            C.save_config(cfg, tmp)
+            out = io.StringIO()
+            with mock.patch.dict(sys.modules, {"caen_felib": fake}), contextlib.redirect_stdout(out):
+                for argv in (["check", tmp, "--board", cfg.boards[0].name], ["apply", tmp, "--board", cfg.boards[0].name],
+                             ["param", tmp, "--board", cfg.boards[0].name, "--get", "/par/ModelName"]):
+                    self.assertEqual(main(argv), 1)
+                with self.assertRaises(boards.BoardError):
+                    boards.open_board("dig2://192.0.2.1")                       # (a run)
+        self.assertEqual(seen, ["dig2://192.0.2.1?cmdtimeout=10"] * 3 + ["dig2://192.0.2.1"])
+        steps = [json.loads(x) for x in out.getvalue().splitlines() if '"step"' in x]
+        self.assertEqual(steps, [{"board": cfg.boards[0].name, "step": "connecting", "sent": 0}])   # apply says how far
 
     def test_lab_setup(self):
         """The VX2730 (16 inputs) self-triggers as the master; the VX2740s take its trigger on TRG-IN and pass it on."""
@@ -807,7 +851,8 @@ class DaqRunTests(unittest.TestCase):
         def apply(*extra):
             p = subprocess.run([sys.executable, "-m", "vx27webdaq.daq", "apply", path, *extra], capture_output=True,
                                text=True, env=env, timeout=60)
-            return p.returncode, [json.loads(x) for x in p.stdout.splitlines() if x.startswith("{")]
+            lines = [json.loads(x) for x in p.stdout.splitlines() if x.startswith("{")]
+            return p.returncode, [r for r in lines if "name" in r]        # (the others: how far it is with a board)
         code, res = apply("--simulate", "--rate 20")
         self.assertEqual((code, [r["name"] for r in res]), (0, ["vx2730", "vx2740a", "vx2740b"]))
         self.assertTrue(all(r["ok"] and not r["warnings"] for r in res), res)

@@ -1027,7 +1027,8 @@ export function configPage(root, app) {
   }
 
   function showSendBtn() {                     // the boards are the DAQ's during a run or a sequence, the check's during one
-    const busy = (app.state.run && app.state.run.active) || sequenceGoing(app) || (app.state.boards && app.state.boards.running);
+    const B = app.state.boards || {};             // a check, or Send to boards itself, has the boards
+    const busy = (app.state.run && app.state.run.active) || sequenceGoing(app) || B.running || (B.sending && B.sending.going);
     sendBtn.disabled = !can || Boolean(busy);
   }
 

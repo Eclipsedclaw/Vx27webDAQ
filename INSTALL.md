@@ -69,7 +69,7 @@ Over USB a board is a small IPv6 network on the cable. CAEN FELib talks to `fda7
 
 **Speed:** CAEN reached 280 MB/s over USB 3 on Linux with an MTU of 15000; with Linux's usual 1500 it is much less (WaveDump2 manual, ch. 19). `ip link` shows the MTU, `sudo ip link set dev IFACE mtu 15000` sets it until the board is plugged in again (lasting: `mtu` in the netplan file).
 
-**Other forms:** the connection *address as typed* keeps any address CAEN FELib takes: `dig2://caen.internal/usb?pid=PID`, the older `dig2://usb:PID`, a name instead of an IP address, and CAEN's options after `?`, e.g. `dig2://192.168.0.72?cmdtimeout=10` (each command to the board gives up after 10 s; by default CAEN FELib waits without a limit, and a board whose link breaks is noticed only after about a minute).
+**Other forms:** the connection *address as typed* keeps any address CAEN FELib takes: `dig2://caen.internal/usb?pid=PID`, the older `dig2://usb:PID`, a name instead of an IP address, and CAEN's options after `?`, e.g. `dig2://192.168.0.72?cmdtimeout=10` (each command to the board gives up after 10 s; by default CAEN FELib waits without a limit, and a board whose link breaks is noticed only after about a minute). Check boards, Send to boards and the manual controller use `cmdtimeout=10` by themselves when the address has none; a run uses the address as it is.
 
 ## Upgrading from ALAB DAQ
 
