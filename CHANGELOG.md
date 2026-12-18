@@ -5,6 +5,10 @@ What changed in each version of Vx27webDAQ (ALAB DAQ until v0.0.18). Write the n
 
 ## Unreleased
 
+## v0.1.38 (2026-12-18)
+
+- Combined view up to 64 channels: one plot takes up to 64 traces of every board together (before 16); the 16 colors come back dashed, dotted and dash-dotted for traces 17 to 64, and each trace's chip shows a piece of its line. Live, more than 16 traces update less often: the refresh time for each 16 traces (every 2 s for 64 at the usual 500 ms), at least three times what the last update took, at most every 5 s; the line above the plot says how often. Up to 16 traces nothing changes. The server takes 64 traces a request (it answered 64 traces of the simulated lab crate in 40-60 ms, 320 kB).
+
 ## v0.1.37 (2026-12-18)
 
 - Send to boards no longer hangs: before, the page showed a toast for 4 s and then nothing until every board had answered, and a board that took the connection but never answered (one still starting up, or hanging) held everything: CAEN Dig2 waits for such a board without a limit, so after 20 s per board the server gave up with "the boards did not answer in time" and dropped every answer, also those of the boards that had answered. Check boards, Start run and the manual controller were refused as busy meanwhile, without a word on the page. Now Check boards, Send to boards and the manual controller give each command to a board 10 s (CAEN's option `cmdtimeout`, added to the address unless it has its own; a run keeps CAEN's default), so such a board fails by itself with "took the connection but did not answer in time" and the next board goes on; Send to boards shows a dialog with each board as it goes (waiting, connecting, reset, parameters sent, its answer), the same on every page, keeps the answers of the boards done before a time-out, and turns Check boards, Send to boards, Start run and Sequence… off while it goes. Measured with the real CAEN libraries and no board (two addresses nothing answers, one that takes the connection and stays silent): 18.5 s with every board's answer, instead of 71 s and an error.

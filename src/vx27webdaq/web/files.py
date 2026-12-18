@@ -32,7 +32,7 @@ MAX_FULL = 1 << 16             # full=1 (FFT, histogram, averaging): at most thi
 BASELINE_SAMPLES = 16           # the baseline of a waveform: the mean of its first 16 samples (as CAEN's demo)
 BROWSE_LIMIT = 5000
 SUMMARY_EVENTS = 200
-MAX_TRACES = 16                 # the combined view: at most this many channels in one plot
+MAX_TRACES = 64                 # the combined view: at most this many channels in one plot
 Y_UNITS = ("mv", "adc", "raw")    # mV from the baseline, ADC counts from the baseline, raw ADC counts
 ALIGNS = ("trigger", "timestamp")  # time 0: each board's own trigger, or the first board's (timestamps)
 PART_NAME = re.compile(r"(?P<board>.+?)(?:_(?P<part>\d{3,}))?")     # BOARD or BOARD_001 of RUN_BOARD[_001].raw

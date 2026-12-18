@@ -1,4 +1,6 @@
-// The combined view of the Run page: channels of several boards in one plot (up to 16 traces), from one moment.
+// The combined view of the Run page: channels of several boards in one plot (up to 64 traces: 16 colors, then the
+// same colors dashed, dotted, dash-dotted), from one moment. Live, more than 16 traces update less often: the page's
+// refresh time for each 16 (2 s for 64 at 500 ms), at least 3 times what the last update took, at most every 5 s.
 // Live it shows the DAQ's matched set: one event of every board with the same timestamp cell, so with the clock
 // chain and a common trigger every trace is the same trigger; from files it pairs the run's boards by trigger ID.
 // The time axis is in µs from the trigger and covers every chosen board's window (a VX2730 samples every 2 ns, a
@@ -7,12 +9,14 @@
 // ADC counts from the baseline, or raw ADC counts.
 import { get } from "./api.js";
 import { T, t } from "./i18n.js";
-import { MAX_SHOWN, channelPicker, defaultChannels } from "./chanpick.js";
+import { channelPicker, defaultChannels } from "./chanpick.js";
 import { fmtTime } from "./plots.js";
 import { clear, fail, fmtInt, fmtNum, h, icon, segmented, setText, store } from "./ui.js";
 
 const PALETTE = ["#2f6fdf", "#d9452b", "#1f9d55", "#c27c0e", "#8a4fd8", "#0f8fa8", "#d23f8f", "#6b8e23",
                  "#1d4ed8", "#b91c1c", "#047857", "#a16207", "#6d28d9", "#0e7490", "#be185d", "#4d7c0f"];
+const DASHES = [null, [6, 3], [1.5, 2.5], [9, 3, 2, 3]];        // traces 17-32, 33-48, 49-64: the colors again
+const MAX_TRACES = 64, SLOWEST_MS = 5000;
 const YUNITS = [["mv", T("mV from baseline")], ["adc", T("ADC from baseline")], ["raw", T("raw ADC")]];
 const ALIGNS = [["trigger", T("each board's trigger")], ["timestamp", T("timestamps")]];
 const Y_LABEL = { mv: "mV", adc: T("ADC counts"), raw: T("ADC counts") };
@@ -29,7 +33,7 @@ function decimals(step) {
 function loadTraces() {
   try {
     const v = JSON.parse(store("comb.traces") || "null");
-    if (Array.isArray(v)) return v.filter((x) => Array.isArray(x) && typeof x[0] === "string" && Number.isInteger(x[1])).slice(0, MAX_SHOWN);
+    if (Array.isArray(v)) return v.filter((x) => Array.isArray(x) && typeof x[0] === "string" && Number.isInteger(x[1])).slice(0, MAX_TRACES);
   } catch (e) { /* none kept */ }
   return null;
 }
@@ -50,7 +54,7 @@ export function combinedView(app, { getSource, onFiles }) {
   const controls = h("div.comb-controls.hidden");  // its controls (the Run page's Plot tab)
   const chips = h("div.row.wrap.comb-chips");
   const addBtn = h("button.btn.btn-sm", { type: "button", onclick: () => toggleAdder(), "aria-expanded": "false",
-                                          title: t("Choose the channels of each board to put in this plot (at most 16 in all)") },
+                                          title: t("Choose the channels of each board to put in this plot (at most {n} in all)", { n: MAX_TRACES }) },
                    icon("plus"), t("Channels…"));
   const ySeg = segmented(YUNITS.map(([k, v]) => [k, t(v)]), yunit, (v) => { yunit = v; store("comb.y", v); showYr(); load(true); }, { label: t("Y axis") });
   ySeg.title = t("mV: each channel minus its baseline (the mean of its first 16 samples), in mV of its board's input range (2 Vpp: a VX2730 count is 0.122 mV, a VX2740 count 0.031 mV). ADC: the same in counts. Raw: the counts as recorded");
@@ -77,7 +81,7 @@ export function combinedView(app, { getSource, onFiles }) {
   const adderSel = h("select.input", { "aria-label": t("Board"), onchange: () => { adderBoard = adderSel.value; store("comb.adder", adderBoard); fillAdder(); } });
   const picker = channelPicker({ label: t("Channels of this board"), onChange: (list) => setBoardTraces(adderSel.value, list) });
   const adder = h("div.chan-box.hidden", h("div.row.wrap", h("span.label", t("Board")), adderSel,
-                                           h("span.text2.small", t("the channels chosen here join the plot; every board together: at most 16"))), picker.el);
+                                           h("span.text2.small", t("the channels chosen here join the plot; every board together: at most {n}", { n: MAX_TRACES }))), picker.el);
   const info = h("div.wave-sub");
   const plotEl = h("div.plot.comb-plot");
   const empty = h("div.wave-empty.hidden");
@@ -108,6 +112,20 @@ export function combinedView(app, { getSource, onFiles }) {
   function saveTraces() { store("comb.traces", JSON.stringify(traces)); }
 
   function colorOf(i) { return PALETTE[i % PALETTE.length]; }
+  function dashOf(i) { return DASHES[Math.floor(i / PALETTE.length) % DASHES.length]; }
+
+  function swatch(i) {                             // a piece of trace i's line: its color and its dashes
+    const c = colorOf(i), d = dashOf(i);
+    let x = 0;
+    const stops = (d || []).map((len, k) => { const s = `${k % 2 ? "transparent" : c} ${x}px ${x + len}px`; x += len; return s; });
+    return h("span.swatch.line", { style: `background:${d ? `repeating-linear-gradient(90deg, ${stops.join(", ")})` : c}` });
+  }
+
+  // live: the time between two updates; the page's refresh time for up to 16 traces
+  function liveEvery() {
+    const base = Math.max(200, app.state.settings.values.refresh_ms || 500);
+    return traces && traces.length > 16 ? Math.min(SLOWEST_MS, Math.max(base * Math.ceil(traces.length / 16), 3 * lastCost)) : base;
+  }
 
   function showChips() {
     const byKey = new Map(((view && view.traces) || []).map((x) => [`${x.board}:${x.ch}`, x]));
@@ -115,7 +133,7 @@ export function combinedView(app, { getSource, onFiles }) {
       const v = byKey.get(`${b}:${c}`);
       const why = v && !v.present ? v.why : "";
       return h("span.comb-chip", { title: why ? t("{b} ch{c}: {why}", { b, c, why: t(why) }) : `${b} ch${c}`, class: why ? "muted" : "" },
-               h("span.swatch", { style: `background:${colorOf(i)}` }), `${b} · ch${c}`,
+               swatch(i), `${b} · ch${c}`,
                h("button.btn-ghost.btn-icon.mini", { type: "button", "aria-label": t("Remove {b} ch{c}", { b, c }),
                                                       onclick: () => { traces.splice(i, 1); saveTraces(); fillAdder(); load(true); } }, "×"));
     }) : h("span.text2.small", t("no channel yet: press Channels…")));
@@ -137,14 +155,14 @@ export function combinedView(app, { getSource, onFiles }) {
     const b = list.find((x) => x.name === adderSel.value);
     if (!b) return;
     const mine = traces.filter(([n]) => n === b.name).map(([, c]) => c);
-    picker.set({ channels: b.channels, enabledList: b.enabled || null, selected: mine, max: MAX_SHOWN - (traces.length - mine.length) });
+    picker.set({ channels: b.channels, enabledList: b.enabled || null, selected: mine, max: MAX_TRACES - (traces.length - mine.length) });
   }
 
   function setBoardTraces(name, list) {
     const others = traces.filter(([n]) => n !== name);
     const kept = traces.filter(([n, c]) => n === name && list.includes(c));
     const added = list.filter((c) => !kept.some(([, k]) => k === c)).map((c) => [name, c]);
-    traces = [...others, ...kept, ...added].slice(0, MAX_SHOWN);
+    traces = [...others, ...kept, ...added].slice(0, MAX_TRACES);
     saveTraces();
     load(true);
   }
@@ -166,7 +184,7 @@ export function combinedView(app, { getSource, onFiles }) {
                  return vals.map((v) => v.toFixed(d).replace(/^-/, "−") + (b ? `\n${sampleOf(b, v * 1000)}` : ""));
                } },
              { ...axisStyle, size: 60, label: t(Y_LABEL[yunit]) }],
-      series: [{}, ...series.map((s) => ({ stroke: s.color, width: 1.25, spanGaps: true, points: { show: false } }))],
+      series: [{}, ...series.map((s) => ({ stroke: s.color, dash: s.dash || undefined, width: 1.25, spanGaps: true, points: { show: false } }))],
       cursor: { drag: { x: true, y: false, setScale: false }, points: { show: false } },
       hooks: { draw: [drawLines], setSelect: [selected], setCursor: [moved] },
     }, data, plotEl);
@@ -280,7 +298,7 @@ export function combinedView(app, { getSource, onFiles }) {
             const k = nearest(l.xs, x);
             const v = k < 0 || Math.abs(l.xs[k] - x) > l.step * 1.5 ? null : l.ys[k];
             const bd = ((view && view.boards) || []).find((b) => b.name === l.board);
-            return h("span.comb-val", h("span.swatch", { style: `background:${l.color}` }), `${l.name} `,
+            return h("span.comb-val", swatch(l.k), `${l.name} `,
                      h("b.num", v === null ? "—" : `${fmtNum(v, yunit === "mv" ? 2 : yunit === "adc" ? 1 : 0)}${unit}`),
                      bd ? h("span.text2.num", ` · s ${fmtInt(sampleOf(bd, x * 1000))}`) : null);
           }));
@@ -300,8 +318,8 @@ export function combinedView(app, { getSource, onFiles }) {
       const n = x.y.length, xs = new Float64Array(n);
       if (x.mode === "raw") for (let k = 0; k < n; k++) xs[k] = (x.x0_ns + k * x.step_ns) / 1000;
       else for (let k = 0; k < n; k++) xs[k] = (x.x0_ns + (Math.floor(k / 2) + (k % 2 ? 0.75 : 0.25)) * x.step_ns) / 1000;
-      lines.push({ name: `${b}·ch${c}`, board: b, color: colorOf(i), xs, ys: x.y, step: x.step_ns / 1000 });
-      series.push({ color: colorOf(i) });
+      lines.push({ name: `${b}·ch${c}`, board: b, k: i, xs, ys: x.y, step: x.step_ns / 1000 });
+      series.push({ color: colorOf(i), dash: dashOf(i) });
     });
     data = lines.length ? uPlot.join(lines.map((l) => [l.xs, l.ys])) : [[]];
     const presentB = v.boards.filter((b) => b.present);
@@ -309,7 +327,7 @@ export function combinedView(app, { getSource, onFiles }) {
     clear(srefSel, presentB.map((b) => h("option", { value: b.name }, b.name)));
     if (presentB.some((b) => b.name === keepRef)) srefSel.value = keepRef;
     sref = srefSel.value || sref;
-    const sig = JSON.stringify([series.map((s) => s.color), yunit, refBoard() && refBoard().name]);    // a new plot only for other traces, units or sample board:
+    const sig = JSON.stringify([series.map((s) => [s.color, s.dash]), yunit, refBoard() && refBoard().name]);    // a new plot only for other traces, units or sample board:
     if (!u || sig !== builtSig) { builtSig = sig; build(); }             // a live refresh must not end a drag
     else u.setData(data, true);
     const missing = traces.length && !lines.length;
@@ -359,6 +377,7 @@ export function combinedView(app, { getSource, onFiles }) {
       parts.push(t("trigger ID {id}", { id: fmtInt(present[0].trigger_id) }));
     }
     parts.push(present.map((b) => `${b.name} ${fmtNum(b.sample_ns, 0)} ns · ${fmtTime(b.window_ns[0])} … ${fmtTime(b.window_ns[1])}`).join(" | "));
+    if (v.source === "live" && traces.length > 16) parts.push(t("{n} traces: updated every {s} s", { n: traces.length, s: fmtNum(liveEvery() / 1000, 1) }));
     setText(info, parts.join(" · "));
   }
 
@@ -377,16 +396,18 @@ export function combinedView(app, { getSource, onFiles }) {
   }
 
   // ---- data ----
-  let seq = null, busy = false, again = false, gone = false;
+  let seq = null, busy = false, again = false, gone = false, lastLoad = 0, lastCost = 0;
   async function load(force) {
     if (gone || !active) return;
     if (busy) { again = again || force; return; }
+    if (!force && traces && traces.length > 16 && performance.now() - lastLoad < liveEvery() - 100) return;   // (Live's ticks)
     ensureTraces();
     showChips();
     const now = getSource();
     if (now.source === "file" && !now.file) { showNoFile(); return; }
     if (!traces.length) { show({ boards: [], traces: [], range_ns: [0, 1], source: now.source }); return; }
     busy = true;
+    lastLoad = performance.now();
     try {
       const src = getSource();
       const bins = Math.min(1500, Math.max(200, Math.round(plotEl.clientWidth * (window.devicePixelRatio || 1) / 2)));
@@ -404,6 +425,7 @@ export function combinedView(app, { getSource, onFiles }) {
         seq = v.seq;
       }
       if (!gone) show(v);
+      lastCost = performance.now() - lastLoad;          // the answer and the drawing
     } catch (err) {
       if (getSource().source === "file" || force) fail(err);
     } finally {

@@ -282,7 +282,10 @@ class RunTests(WebTestCase):
         self.assertEqual([(b["name"], b["sample_ns"]) for b in c["boards"]], [("b0", 8.0), ("b1", 2.0)])
         self.assertEqual([x["name"] for x in c["available"]], ["b0", "b1"])
         self.assertEqual(c["range_ns"], [-128.0, 384.0])
-        for bad in ("b0:0,../x:1", "b0:64", ",".join(f"b0:{k}" for k in range(17))):
+        many = [f"b0:{k}" for k in range(64)]                            # 64 traces in one plot, not 65
+        r = await self.client.get("/api/live/combined", params={"traces": ",".join(many)})
+        self.assertEqual(r.status, 200, await r.text())
+        for bad in ("b0:0,../x:1", "b0:64", ",".join(many + ["b1:0"])):
             r = await self.client.get("/api/live/combined", params={"traces": bad})
             self.assertEqual(r.status, 400, bad)
         r = await self.client.get("/api/live/combined", params={"traces": "b0:0", "y": "volts"})

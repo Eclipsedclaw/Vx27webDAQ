@@ -542,7 +542,7 @@ details.explain p { margin: 6px 0 0; font-size: 12.5px; color: var(--text-2); li
 .table.plan-table td { font-size: 12px; padding: 3px 8px; vertical-align: top; }
 .table.plan-table td.mono { white-space: nowrap; }
 
-/* ---- choosing channels (at most 16) and the combined view of several boards ---- */
+/* ---- choosing channels (at most 16; the combined view 64) and the combined view of several boards ---- */
 .chan-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px;
             display: flex; flex-direction: column; gap: 8px; }
 .chan-pick { display: flex; flex-direction: column; gap: 8px; }
@@ -568,6 +568,7 @@ details.explain p { margin: 6px 0 0; font-size: 12.5px; color: var(--text-2); li
              border: 1px solid var(--border); background: var(--surface-2); font-size: 12px; white-space: nowrap; }
 .comb-chip.muted { color: var(--muted); border-style: dashed; }
 .swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; display: inline-block; }
+.swatch.line { width: 18px; height: 4px; border-radius: 0; }               /* a piece of a line, dashed or not */
 .btn-icon.mini { width: 20px; height: 20px; border: 0; border-radius: 50%; background: transparent; color: var(--text-2);
                  cursor: pointer; font-size: 14px; line-height: 1; padding: 0; }
 .btn-icon.mini:hover { background: var(--hover); color: var(--text); }
