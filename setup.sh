@@ -7,17 +7,22 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 venv=VX27_ENV
-py="${PYTHON:-python3}"                        # another Python: PYTHON=python3.12 ./setup.sh
+py="${PYTHON:-/usr/bin/python3}"               # the system's Python, the one build.sh uses (also when conda's
+                                               # comes first in PATH); another: PYTHON=/usr/bin/python3.11 ./setup.sh
 if [ "$(id -u)" -eq 0 ]; then
     echo "Run setup.sh as your normal user, without sudo: the files of this folder should stay yours." >&2
     exit 1
 fi
+command -v "$py" >/dev/null || { echo "No Python at $py: on Ubuntu run  sudo apt install python3-venv  (or choose one: PYTHON=... ./setup.sh)" >&2; exit 1; }
 
 # an environment remembers the folder it was made in (activate, pip): make it again if this folder moved
 "$py" -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "Vx27webDAQ needs Python 3.11 or newer, not $("$py" -V 2>&1) (Ubuntu 24.04 has 3.12; on 22.04 install python3.11 and run PYTHON=python3.11 ./setup.sh)" >&2; exit 1; }
 "$py" -c 'import ensurepip' 2>/dev/null || { echo "Python's venv module is missing: on Ubuntu run  sudo apt install python3-venv" >&2; exit 1; }
 if [ -x "$venv/bin/python" ] && ! grep -qF "$PWD/$venv" "$venv/bin/activate"; then
     echo "$venv/ was made in another folder; making it again here"
+    rm -rf "$venv"
+elif [ -x "$venv/bin/python" ] && [ "$(readlink -f "$venv/bin/python")" != "$(readlink -f "$(command -v "$py")")" ]; then
+    echo "$venv/ was made with another Python; making it again with $py"
     rm -rf "$venv"
 fi
 if [ ! -x "$venv/bin/python" ]; then

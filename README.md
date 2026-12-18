@@ -7,16 +7,17 @@ A web page for multi-board data taking with CAEN Digitizer 2.0 boards (**VX2730*
 ## To use it, Install and update (on the DAQ computer)
 
 ```bash
-git clone git@github.com:Eclipsedclaw/Vx27webDAQ.git && cd Vx27webDAQ
+sudo apt install git python3-venv build-essential libboost-dev openssh-server   # once (Ubuntu 24.04 or 26.04)
+git clone -b develop https://github.com/Eclipsedclaw/Vx27webDAQ.git && cd Vx27webDAQ
 ./setup.sh                                          # once, as yourself: packages and Python environment
 ./caen_libs.sh                                      # once: the CAEN libraries (only the simulator runs without them)
 sudo ./build.sh --service-user ACCOUNT --admin NAME # the first build: /opt/Vx27webDAQ + the service vx27webdaq
 git pull && sudo ./build.sh                         # every update (a run that is going goes on)
 ```
 
-On Ubuntu 22.04 put `PYTHON=/usr/bin/python3.11` before `./setup.sh` and `./build.sh`. Accounts: `sudo -u ACCOUNT vx27webdaq user add NAME --role operator`. Everything else (requirements, the service, upgrading from ALAB DAQ, versions and git): [INSTALL.md](INSTALL.md).
+**A new computer:** follow [INSTALL.md, step by step](INSTALL.md#a-new-daq-computer-step-by-step), with a check after each step; before the first run the data folder must exist and be writable by ACCOUNT, and the computer needs an address in the boards' network. Ubuntu 22.04: `PYTHON=/usr/bin/python3.11` before `./setup.sh` and after `sudo` for `./build.sh`. Accounts: `sudo -u ACCOUNT vx27webdaq user add NAME --role operator`. Everything else (requirements, the service, upgrading from ALAB DAQ, versions and git): [INSTALL.md](INSTALL.md).
 
-**State (v0.1.36, 2026-12-17):** complete and tested with simulated boards, also by a full system test (every trigger setup, odd requests to every route of the server, whole runs with restarts and board failures, a robot clicking every control) and a 40-minute soak test (memory flat in the page, the server and the DAQ program); each board on Ethernet or USB; **not yet tried on real boards** (none was reachable from the computer where it was built). See [What is verified](tests/README.md#what-is-verified-and-what-is-not); for the first session with the boards: [daq/README.md](src/vx27webdaq/daq/README.md#the-labs-boards).
+**State (v0.1.39, 2026-12-18):** complete and tested with simulated boards, also by a full system test (every trigger setup, odd requests to every route of the server, whole runs with restarts and board failures, a robot clicking every control) and a 40-minute soak test (memory flat in the page, the server and the DAQ program); each board on Ethernet or USB; **not yet tried on real boards** (none was reachable from the computer where it was built). See [What is verified](tests/README.md#what-is-verified-and-what-is-not); for the first session with the boards: [daq/README.md](src/vx27webdaq/daq/README.md#the-labs-boards).
 
 ## Open the page
 

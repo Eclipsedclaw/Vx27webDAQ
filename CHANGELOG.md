@@ -5,6 +5,10 @@ What changed in each version of Vx27webDAQ (ALAB DAQ until v0.0.18). Write the n
 
 ## Unreleased
 
+## v0.1.39 (2026-12-18)
+
+- New computer install, step by step: INSTALL.md walks through a new Ubuntu 24.04 or 26.04 computer in nine steps, each with a check (system packages now with openssh-server, the code by HTTPS from the branch develop with no GitHub account, setup, CAEN libraries, tests, the service account and the data folder /NAS/ALAB_DAQ_DATA that must exist and be writable, the build, the page, the boards' network); the README's install block says the same. setup.sh uses /usr/bin/python3 like build.sh (before: the first python3 in PATH, e.g. conda's, whose packages build.sh could not use) and makes VX27_ENV again when it was made with another Python; build.sh refuses a Python older than 3.11 at once and says which setup to run when wheels/ lacks packages for its Python. Checked: PyPI has all 21 pinned packages for Python 3.12, 3.13 and 3.14 (Ubuntu 26.04 has 3.14); the code uses nothing that Python 3.12–3.14 removed.
+
 ## v0.1.38 (2026-12-18)
 
 - Combined view up to 64 channels: one plot takes up to 64 traces of every board together (before 16); the 16 colors come back dashed, dotted and dash-dotted for traces 17 to 64, and each trace's chip shows a piece of its line. Live, more than 16 traces update less often: the refresh time for each 16 traces (every 2 s for 64 at the usual 500 ms), at least three times what the last update took, at most every 5 s; the line above the plot says how often. Up to 16 traces nothing changes. The server takes 64 traces a request (it answered 64 traces of the simulated lab crate in 40-60 ms, 320 kB).

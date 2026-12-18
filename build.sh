@@ -102,6 +102,8 @@ if [ -n "$admin" ] && [ "$systemd" != 1 ]; then fail "--admin goes with the serv
 ls "$src"/wheels/*.whl >/dev/null 2>&1 || fail "no packages in $src/wheels: run ./setup.sh first (as your normal user)"
 [ -d "$src/src/vx27webdaq/web" ] || fail "the code is missing: $src/src/vx27webdaq/web"
 [ -x "$python" ] || fail "no Python at $python (set PYTHON=...)"
+"$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
+    || fail "Vx27webDAQ needs Python 3.11 or newer, not $("$python" -V 2>&1) ($python); Ubuntu 22.04: sudo PYTHON=/usr/bin/python3.11 ./build.sh (INSTALL.md)"
 
 # the git version of this folder, read only: as root, git may read this folder of another user
 # (safe.directory) but must not write into it (no index refresh: --no-optional-locks)
@@ -143,7 +145,8 @@ unset PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_FIND_LINKS PIP_NO_INDEX
 "$python" -m venv --prompt VX27_ENV "$dest/VX27_ENV"
 py="$dest/VX27_ENV/bin/python"
 "$py" -m pip --disable-pip-version-check install --no-cache-dir --quiet --root-user-action=ignore \
-    --no-index --find-links "$src/wheels" -r "$src/requirements.lock"
+    --no-index --find-links "$src/wheels" -r "$src/requirements.lock" \
+    || fail "wheels/ lacks packages for $("$py" -V 2>&1) ($python): run  PYTHON=$python ./setup.sh  first (as your normal user)"
 
 # 2. the code and the page, compiled here once, so that no user has to write .pyc files
 mkdir "$dest/src"

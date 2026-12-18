@@ -2,45 +2,86 @@
 
 Back to the [README](README.md).
 
-## The computer
+## A new DAQ computer, step by step
 
-The DAQ computer is an Ubuntu computer: Ubuntu 24.04 LTS or newer (Python 3.12 or 3.13; PyPI has the pinned versions of `requirements.lock` for Python 3.11–3.13). Ubuntu 22.04 has Python 3.10, too old: install `python3.11` and `python3.11-venv` (deadsnakes PPA) and run `PYTHON=python3.11 ./setup.sh`, `sudo PYTHON=/usr/bin/python3.11 ./build.sh`. Once, what the scripts need:
+**The computer:** Ubuntu 24.04 LTS (Python 3.12) or 26.04 LTS (Python 3.14), desktop or server, on a usual 64-bit PC (x86_64); an account that may use sudo; the internet during the setup (github.com, pypi.org, files.pythonhosted.org; behind a proxy, `export https_proxy=http://PROXY:PORT` first). PyPI has every pinned package for Python 3.11–3.14; the code is tested on 3.11 here, and step 5 runs every test on your computer's Python before anything is installed. Each step says how to see that it worked: go on only then. Ubuntu 22.04 has Python 3.10, too old: install `python3.11` and `python3.11-venv` (deadsnakes PPA), then put `PYTHON=/usr/bin/python3.11` before `./setup.sh` and after `sudo` in `sudo PYTHON=/usr/bin/python3.11 ./build.sh …`.
 
-```bash
-sudo apt install git python3-venv build-essential libboost-dev
-git clone git@github.com:Eclipsedclaw/Vx27webDAQ.git
-cd Vx27webDAQ
-```
+1. **System packages**, once (sudo). `openssh-server` lets everyone reach the page through ssh (Ubuntu Desktop has no ssh server until then; if the firewall ufw is on, also `sudo ufw allow OpenSSH`):
 
-## Install
+   ```bash
+   sudo apt update
+   sudo apt install git python3-venv build-essential libboost-dev openssh-server
+   ```
 
-1. Once, as your normal user (no sudo), set up this folder: the exact packages of `requirements.lock` from PyPI into `wheels/`, and the Python environment `VX27_ENV/`:
+   Check: `/usr/bin/python3 -V` says 3.11 or newer.
+
+2. **The code**, as your normal user (no sudo in steps 2–5), in your home folder on this computer's own disk (`sudo ./build.sh` reads the folder as root, which a home folder on a network share may refuse). HTTPS needs no GitHub account; the newest version is on the branch `develop`:
+
+   ```bash
+   git clone -b develop https://github.com/Eclipsedclaw/Vx27webDAQ.git
+   cd Vx27webDAQ
+   ```
+
+   Check: `git log -1 --oneline` names the newest version (vX.Y.Z), the one GitHub shows for `develop`.
+
+3. **The Python packages**: the exact versions of `requirements.lock` from PyPI into `wheels/`, and the Python environment `VX27_ENV/`. It uses `/usr/bin/python3`, the Python that build.sh uses, also when conda or another Python comes first in your PATH:
 
    ```bash
    ./setup.sh
    ```
 
-2. Once, the CAEN libraries (FELib v1.4.0 and Dig2 v1.9, open source from CAEN's GitHub, pinned in the script) into `caen/`, as your normal user (no sudo; about 10 minutes with `--jobs 4`):
+   Check: the last line says `Setup done`.
+
+4. **The CAEN libraries** FELib v1.4.0 and Dig2 v1.9 (open source from CAEN's GitHub, pinned in the script) into `caen/`, about 10 minutes:
 
    ```bash
-   ./caen_libs.sh                    # --jobs N, --with-boost DIR (see --help)
+   ./caen_libs.sh --jobs 4           # --with-boost DIR (see --help)
    ```
 
-   Or install CAEN FELib and CAEN Dig2 from CAEN's site and give their folder on the Settings page (an admin does: its libraries run as the service account, so the folder, the folders above it and its files must belong to root or to that account and must not be writable by others; otherwise the folder is not used and the page says why). Without them only the simulator runs.
+   Check: `ls caen/lib` shows `libCAEN_FELib.so` and `libCAEN_Dig2.so`. If it fails, the end of the build log it names says why. CAEN tests Dig2 with GCC 13–15 and Boost up to 1.87 (Ubuntu 24.04 has Boost 1.83; 26.04 has 1.90, not yet tried): if the errors are in Boost's files, unpack Boost 1.87 from boost.org (only its headers are used, nothing to compile) and run `./caen_libs.sh --jobs 4 --with-boost ~/boost_1_87_0`. (Or install CAEN FELib and CAEN Dig2 from CAEN's site and give their folder on the Settings page: an admin does, and the folder, the folders above it and its files must belong to root or to the service account and must not be writable by others, else the page says why and does not use it. Without the libraries only the simulator runs.)
 
-3. The first build: it goes to `/opt/Vx27webDAQ` (with the CAEN libraries), adds the command `vx27webdaq`, installs the systemd service `vx27webdaq` that runs the server as the account you name (the one that writes the data folder), and makes the first admin account:
+5. **The tests**, with simulated boards (no hardware, about 3 minutes):
+
+   ```bash
+   ./run_tests.sh
+   ```
+
+   Check: the last line says `OK`.
+
+6. **The service account and the data folder** (sudo). The server and the DAQ program run as one normal account, never root, and it writes the data: your own account, or a lab account made for it (`sudo adduser daq`). The data and the run records go to `/NAS/ALAB_DAQ_DATA` (the lab's NAS) unless you choose other folders on the page (Configuration: *data folder*; Settings: *save folder*). The server never makes that folder itself, so that a NAS that is not mounted does not fill the local disk: make it, or mount the NAS there, and let the account write in it:
+
+   ```bash
+   sudo mkdir -p /NAS/ALAB_DAQ_DATA
+   sudo chown ACCOUNT: /NAS/ALAB_DAQ_DATA
+   sudo -u ACCOUNT test -w /NAS/ALAB_DAQ_DATA && echo writable
+   ```
+
+   Check: it says `writable`.
+
+7. **The build and the service** (sudo): the build in `/opt/Vx27webDAQ` (with the CAEN libraries of step 4), the command `vx27webdaq`, the systemd service `vx27webdaq` that runs the server as ACCOUNT on port 8770 of this computer only, and the first admin account NAME (it asks for a password, at least 8 characters):
 
    ```bash
    sudo ./build.sh --service-user ACCOUNT --admin NAME
    ```
 
-4. Every update: `git pull`, then `sudo ./build.sh` (a run that is going goes on; `./setup.sh` first when `requirements.lock` changed). Check a build with `./run_tests.sh --build /opt/Vx27webDAQ`; `BUILD_INFO` says its version, git commit and CAEN libraries.
+   Check: it says `The service vx27webdaq runs`; then, as yourself, `./run_tests.sh --build /opt/Vx27webDAQ` ends with `OK`.
 
-5. Accounts from the command line, as the service account: `sudo -u ACCOUNT vx27webdaq user add alice --role operator` (also `user list`, `user password NAME`, `user role NAME ROLE`, `user remove NAME`). Passwords are set by an admin (Users page, or this command); each user can change their own (account menu, top right).
+8. **The page**, from your own computer (keep the ssh open while you use the page):
 
-6. The service: `sudo systemctl status vx27webdaq`, `sudo systemctl restart vx27webdaq`, `sudo journalctl -u vx27webdaq`. Remove everything: `sudo systemctl disable --now vx27webdaq; sudo rm -rf /opt/Vx27webDAQ /usr/local/bin/vx27webdaq /etc/systemd/system/vx27webdaq.service`.
+   ```bash
+   ssh -L 8770:localhost:8770 YOU@DAQ-COMPUTER
+   ```
 
-To try the page from this folder without the service, as yourself: `./run_web.sh serve --port 8771` (your own settings and accounts; turn on the simulator on the Settings page to run without boards).
+   Then open http://localhost:8770 and **Sign in** as NAME. Check: the top left shows the version of step 2. The server listens only on the DAQ computer itself: someone far away needs ssh to it (through the lab's VPN or gateway), nothing else.
+
+9. **The boards.** Over Ethernet the DAQ computer needs an address in the boards' network on the port to their switch: the boards are at 192.168.0.x (CAEN's factory address 192.168.0.254; the lab's at .72, .75, .85), the lab's other computers at 192.168.1.x. For example `sudo ip addr add 192.168.0.10/24 dev ETH` (ETH from `ip -br link`; until the next reboot: lasting in the desktop's network settings, or netplan on a server). Check: `ping -c 3 192.168.0.72` answers. Over USB: [Boards on USB](#boards-on-usb). Then the Run page: **Check boards**, and [the first session with the boards](src/vx27webdaq/daq/README.md#the-labs-boards).
+
+## Update, accounts and the service
+
+- Every update: `git pull`, then `sudo ./build.sh` (a run that is going goes on; `./setup.sh` first when `requirements.lock` changed, `./caen_libs.sh` again when the CHANGELOG says the CAEN versions changed). Check a build with `./run_tests.sh --build /opt/Vx27webDAQ`; `BUILD_INFO` says its version, git commit and CAEN libraries.
+- Accounts from the command line, as the service account: `sudo -u ACCOUNT vx27webdaq user add alice --role operator` (also `user list`, `user password NAME`, `user role NAME ROLE`, `user remove NAME`). Passwords are set by an admin (Users page, or this command); each user can change their own (account menu, top right).
+- The service: `systemctl status vx27webdaq`, `sudo systemctl restart vx27webdaq`, `sudo journalctl -u vx27webdaq`. Remove everything: `sudo systemctl disable --now vx27webdaq; sudo rm -rf /opt/Vx27webDAQ /usr/local/bin/vx27webdaq /etc/systemd/system/vx27webdaq.service`.
+- To try the page from this folder without the service, as yourself: `./run_web.sh serve --port 8771` (your own settings and accounts; turn on the simulator on the Settings page to run without boards).
 
 ## Boards on USB
 
